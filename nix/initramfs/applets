@@ -1,0 +1,7 @@
+sh ash [ [[ test true false env printf echo cat ls cp mv rm ln readlink realpath mkdir rmdir chmod chown touch
+mount umount mknod sync df du free uname date sleep seq head tail wc cut tr sort uniq grep sed awk
+find xargs dd hexdump od strings md5sum sha256sum devmem dmesg ps top kill killall pidof setsid nohup
+ip ifconfig route ping udhcpd udhcpc telnetd nc wget
+i2cdetect i2cget i2cset i2cdump insmod rmmod lsmod modprobe
+reboot poweroff halt switch_root chroot losetup blkid fdisk mkfs.ext2 stty
+watchdog vi less tar gzip gunzip xz unxz cpio watch hwclock

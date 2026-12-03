@@ -1,0 +1,74 @@
+--- a/arch/arm/mach-omap2/Makefile
++++ b/arch/arm/mach-omap2/Makefile
+@@ -226,3 +226,4 @@
+ clean-files += pm-asm-offsets.h
+ 
+ obj-$(CONFIG_OMAP_IOMMU)		+= omap-iommu.o
++obj-$(CONFIG_GLASS_BOOT_TRACE)		+= glass-reboot-reason.o
+--- a/arch/arm/mach-omap2/glass-reboot-reason.c
++++ b/arch/arm/mach-omap2/glass-reboot-reason.c
+@@ -0,0 +1,64 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Google Glass (notle): tell the bootloader what to boot after a reboot.
++ *
++ * The Glass bootloader reads a string from SAR RAM scratch space
++ * (0x4a326a0c, 15 bytes): "recovery" boots the recovery partition,
++ * "bootloader" stays in fastboot, anything else boots normally. It survives a
++ * warm reset. Like the stock kernel (omap-reboot-reason.c in the 3.4 tree),
++ * clear it at boot, so that a crash or watchdog reset boots normally, and
++ * write the reboot command ("reboot recovery", ...) on the way down.
++ */
++#include <linux/init.h>
++#include <linux/io.h>
++#include <linux/notifier.h>
++#include <linux/of.h>
++#include <linux/reboot.h>
++#include <linux/string.h>
++
++#define GLASS_REBOOT_REASON_PHYS	0x4a326a0c	/* SAR bank 1 + 0xa0c */
++#define GLASS_REBOOT_REASON_SIZE	15
++
++static void __iomem *glass_reason;
++
++static void glass_write_reason(const char *reason)
++{
++	char buf[GLASS_REBOOT_REASON_SIZE] = { };
++
++	strscpy(buf, reason, sizeof(buf));
++	memcpy_toio(glass_reason, buf, sizeof(buf));
++}
++
++static int glass_reboot_notify(struct notifier_block *nb, unsigned long code,
++			       void *cmd)
++{
++	if (code == SYS_RESTART && cmd && *(char *)cmd)
++		glass_write_reason(cmd);
++	else if (code == SYS_POWER_OFF)
++		glass_write_reason("off");
++	else
++		glass_write_reason("normal");
++
++	return NOTIFY_DONE;
++}
++
++static struct notifier_block glass_reboot_nb = {
++	.notifier_call = glass_reboot_notify,
++};
++
++static int __init glass_reboot_reason_init(void)
++{
++	void __iomem *page;
++
++	if (!of_machine_is_compatible("google,notle"))
++		return 0;
++
++	page = ioremap(GLASS_REBOOT_REASON_PHYS & PAGE_MASK, PAGE_SIZE);
++	if (!page)
++		return -ENOMEM;
++	glass_reason = page + (GLASS_REBOOT_REASON_PHYS & ~PAGE_MASK);
++
++	glass_write_reason("");
++	return register_reboot_notifier(&glass_reboot_nb);
++}
++late_initcall(glass_reboot_reason_init);

@@ -1,0 +1,277 @@
+diff -ruN a/arch/arm/boot/compressed/head.S b/arch/arm/boot/compressed/head.S
+--- a/arch/arm/boot/compressed/head.S
++++ b/arch/arm/boot/compressed/head.S
+@@ -221,6 +221,25 @@
+ 
+ 		__EFI_HEADER
+ 1:
++#ifdef CONFIG_GLASS_BOOT_TRACE
++		/*
++		 * Glass bring-up: breadcrumb 0xa0 ("image entered"), and warm-reset
++		 * via PRM_RSTCTRL if the selector word asks for stage 0xa0.
++		 */
++		ldr	r3, =0xa6600000
++		ldr	r4, =0x475300a0
++		str	r4, [r3]
++		ldr	r4, [r3, #4]
++		ldr	r5, =0x475200a0
++		cmp	r4, r5
++		bne	3f
++		ldr	r3, =0x4a307b00		@ PRM_RSTCTRL
++		mov	r4, #1			@ RST_GLOBAL_WARM_SW
++		str	r4, [r3]
++2:		b	2b
++		.ltorg
++3:
++#endif
+  ARM_BE8(	setend	be		)	@ go BE8 if compiled for BE8
+  AR_CLASS(	mrs	r9, cpsr	)
+ #ifdef CONFIG_ARM_VIRT_EXT
+diff -ruN a/arch/arm/boot/compressed/misc.c b/arch/arm/boot/compressed/misc.c
+--- a/arch/arm/boot/compressed/misc.c
++++ b/arch/arm/boot/compressed/misc.c
+@@ -154,9 +154,16 @@
+ 	return *(volatile unsigned long *)a;
+ }
+ 
++#define GLASS_RESET_MAGIC	0x47520000UL	/* "GR": selector word at +4 */
++
+ static void glass_trace(unsigned long stage)
+ {
+ 	glass_w32(GLASS_TRACE_PHYS, GLASS_TRACE_MAGIC | stage);
++	if (glass_r32(GLASS_TRACE_PHYS + 4) == (GLASS_RESET_MAGIC | stage)) {
++		glass_w32(0x4a307b00UL, 1);	/* PRM_RSTCTRL: warm reset */
++		while (1)
++			;
++	}
+ }
+ 
+ static void glass_wdt_wait(void)
+@@ -209,8 +216,9 @@
+ 	free_mem_end_ptr	= free_mem_ptr_end_p;
+ 	__machine_arch_type	= arch_id;
+ 
+-	glass_wdt_arm(30);
+ 	glass_trace(1);
++	glass_wdt_arm(30);
++	glass_trace(0xb);	/* WDT2 armed */
+ 
+ #ifdef CONFIG_ARCH_EP93XX
+ 	ep93xx_decomp_setup();
+@@ -224,6 +232,10 @@
+ 		error("decompressor returned an error");
+ 	else
+ 		putstr(" done, booting the kernel.\n");
++#ifdef CONFIG_GLASS_BOOT_TRACE
++	/* Is WDT2 counting? Snapshot WCRR at +12 (compare with load value). */
++	glass_w32(GLASS_TRACE_PHYS + 12, glass_r32(WDT2_BASE + 0x28));
++#endif
+ 	glass_trace(2);
+ }
+ 
+diff -ruN a/include/linux/glass_trace.h b/include/linux/glass_trace.h
+--- a/include/linux/glass_trace.h
++++ b/include/linux/glass_trace.h
+@@ -5,8 +5,10 @@
+ 
+ #ifdef CONFIG_GLASS_BOOT_TRACE
+ void glass_trace(unsigned long stage);
++void glass_trace_initcall(void *fn);
+ #else
+ static inline void glass_trace(unsigned long stage) { }
++static inline void glass_trace_initcall(void *fn) { }
+ #endif
+ 
+ #endif
+diff -ruN a/init/glass_trace.c b/init/glass_trace.c
+--- a/init/glass_trace.c
++++ b/init/glass_trace.c
+@@ -1,10 +1,17 @@
+ // SPDX-License-Identifier: GPL-2.0
+ /*
+- * Glass bring-up breadcrumbs: store the current boot stage at a fixed
+- * physical address that survives a warm (watchdog) reset and that the stock
+- * Android kernel leaves alone early on, so it can be read back there with
+- * "busybox devmem 0xa6600000". Only valid once the linear map exists
+- * (after paging_init).
++ * Glass bring-up without a serial console. Words at phys 0xa6600000, which
++ * survive a warm reset and which stock Android leaves alone at boot:
++ *
++ *   +0   breadcrumb   0x4753SSSS: last stage reached
++ *   +4   selector     0x4752SSSS: warm-reset when stage SSSS is reached
++ *                     (written from stock Android before fastboot boot)
++ *   +8   last initcall function address (look up in System.map)
++ *   +12  WDT2 counter snapshot taken by the decompressor
++ *   +16  number of initcalls started
++ *
++ * Stage numbers are listed in the README. Initcall N is stage 0x8000 + N.
++ * Only usable once the linear map exists (after paging_init).
+  */
+ #include <linux/glass_trace.h>
+ #include <linux/io.h>
+@@ -13,12 +20,37 @@
+ 
+ #define GLASS_TRACE_PHYS	0xa6600000UL
+ #define GLASS_TRACE_MAGIC	0x47530000UL	/* "GS" */
++#define GLASS_RESET_MAGIC	0x47520000UL	/* "GR" */
++/* PRM_RSTCTRL (0x4a307b00) through the static L4_WKUP map (pa + 0xb2000000). */
++#define GLASS_PRM_RSTCTRL	((void __iomem *)0xfc307b00UL)
+ 
+-void glass_trace(unsigned long stage)
++static unsigned long glass_initcalls;
++
++static void glass_store(unsigned int word, unsigned long val)
+ {
+-	unsigned long *p = phys_to_virt(GLASS_TRACE_PHYS);
++	unsigned long *p = (unsigned long *)phys_to_virt(GLASS_TRACE_PHYS) + word;
+ 
+-	WRITE_ONCE(*p, GLASS_TRACE_MAGIC | stage);
++	WRITE_ONCE(*p, val);
+ 	__cpuc_flush_dcache_area(p, sizeof(*p));
+-	outer_flush_range(GLASS_TRACE_PHYS, GLASS_TRACE_PHYS + sizeof(*p));
++	outer_flush_range(GLASS_TRACE_PHYS + word * 4, GLASS_TRACE_PHYS + word * 4 + 4);
++}
++
++void glass_trace(unsigned long stage)
++{
++	unsigned long *sel = (unsigned long *)phys_to_virt(GLASS_TRACE_PHYS) + 1;
++
++	glass_store(0, GLASS_TRACE_MAGIC | stage);
++	if (READ_ONCE(*sel) == (GLASS_RESET_MAGIC | stage)) {
++		writel_relaxed(1, GLASS_PRM_RSTCTRL);
++		while (1)
++			cpu_relax();
++	}
++}
++
++void glass_trace_initcall(void *fn)
++{
++	glass_initcalls++;
++	glass_store(4, glass_initcalls);
++	glass_store(2, (unsigned long)fn);
++	glass_trace(0x8000 + (glass_initcalls & 0x7fff));
+ }
+diff -ruN a/init/main.c b/init/main.c
+--- a/init/main.c
++++ b/init/main.c
+@@ -891,6 +891,7 @@
+ 	page_address_init();
+ 	pr_notice("%s", linux_banner);
+ 	setup_arch(&command_line);
++	glass_trace(0x20);
+ 	/* Static keys and static calls are needed by LSMs */
+ 	jump_label_init();
+ 	static_call_init();
+@@ -900,6 +901,7 @@
+ 	setup_nr_cpu_ids();
+ 	setup_per_cpu_areas();
+ 	smp_prepare_boot_cpu();	/* arch-specific boot-cpu hooks */
++	glass_trace(0x21);
+ 	early_numa_node_init();
+ 	boot_cpu_hotplug_init();
+ 
+@@ -929,6 +931,7 @@
+ 	vfs_caches_init_early();
+ 	sort_main_extable();
+ 	trap_init();
++	glass_trace(0x22);
+ 	mm_core_init();
+ 	glass_trace(4);
+ 	maple_tree_init();
+@@ -944,6 +947,7 @@
+ 	 * time - but meanwhile we still have a functioning scheduler.
+ 	 */
+ 	sched_init();
++	glass_trace(0x23);
+ 
+ 	if (WARN(!irqs_disabled(),
+ 		 "Interrupts were enabled *very* early, fixing it\n"))
+@@ -964,6 +968,7 @@
+ 	workqueue_init_early();
+ 
+ 	rcu_init();
++	glass_trace(0x24);
+ 	kvfree_rcu_init();
+ 
+ 	/* Trace events are available after this */
+@@ -976,14 +981,18 @@
+ 	/* init some links before init_ISA_irqs() */
+ 	early_irq_init();
+ 	init_IRQ();
++	glass_trace(0x25);
+ 	tick_init();
++	glass_trace(0x26);
+ 	rcu_init_nohz();
+ 	timers_init();
+ 	srcu_init();
+ 	hrtimers_init();
+ 	softirq_init();
+ 	timekeeping_init();
++	glass_trace(0x27);
+ 	time_init();
++	glass_trace(0x28);
+ 
+ 	/* This must be after timekeeping is initialized */
+ 	random_init();
+@@ -999,6 +1008,7 @@
+ 
+ 	early_boot_irqs_disabled = false;
+ 	local_irq_enable();
++	glass_trace(0x29);
+ 
+ 	kmem_cache_init_late();
+ 
+@@ -1008,6 +1018,7 @@
+ 	 * this. But we do want output early, in case something goes wrong.
+ 	 */
+ 	console_init();
++	glass_trace(0x2a);
+ 	if (panic_later)
+ 		panic("Too many boot %s vars at `%s'", panic_later,
+ 		      panic_param);
+@@ -1037,6 +1048,7 @@
+ 		late_time_init();
+ 	sched_clock_init();
+ 	calibrate_delay();
++	glass_trace(0x2b);
+ 
+ 	arch_cpu_finalize_init();
+ 
+@@ -1070,6 +1082,7 @@
+ 	kcsan_init();
+ 
+ 	/* Do the rest non-__init'ed, we're now alive */
++	glass_trace(0x2c);
+ 	rest_init();
+ 
+ 	/*
+@@ -1242,6 +1255,7 @@
+ 		return -EPERM;
+ 
+ 	do_trace_initcall_start(fn);
++	glass_trace_initcall(fn);
+ 	ret = fn();
+ 	do_trace_initcall_finish(fn, ret);
+ 
+@@ -1538,16 +1552,21 @@
+ 	rcu_assign_pointer(cad_pid, get_pid(task_pid(current)));
+ 
+ 	smp_prepare_cpus(setup_max_cpus);
++	glass_trace(0x30);
+ 
+ 	workqueue_init();
++	glass_trace(0x31);
+ 
+ 	init_mm_internals();
+ 
+ 	do_pre_smp_initcalls();
++	glass_trace(0x32);
+ 	lockup_detector_init();
+ 
+ 	smp_init();
++	glass_trace(0x33);
+ 	sched_init_smp();
++	glass_trace(0x34);
+ 
+ 	workqueue_init_topology();
+ 	async_init();

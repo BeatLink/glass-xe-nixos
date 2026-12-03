@@ -1,0 +1,71 @@
+diff -ruN a/init/glass_trace.c b/init/glass_trace.c
+--- a/init/glass_trace.c
++++ b/init/glass_trace.c
+@@ -9,6 +9,11 @@
+  *   +8   last initcall function address (look up in System.map)
+  *   +12  WDT2 counter snapshot taken by the decompressor
+  *   +16  number of initcalls started
++ *   +20  WDT2 counter (WCRR) seen at the last stage, before re-arming
++ *
++ * Every stage also re-arms WDT2 with a fresh 30 s timeout, so a hang anywhere
++ * after paging_init ends in a warm reset with the breadcrumb intact, even if
++ * something earlier stopped the watchdog the decompressor started.
+  *
+  * Stage numbers are listed in the README. Initcall N is stage 0x8000 + N.
+  * Only usable once the linear map exists (after paging_init).
+@@ -26,6 +31,46 @@
+ 
+ static unsigned long glass_initcalls;
+ 
++/* WDT2 (0x4a314000) and its clock control, through the static L4 map. */
++#define GLASS_WDT2		((void __iomem *)0xfc314000UL)
++#define GLASS_WDT2_CLKCTRL	((void __iomem *)0xfc307830UL)
++#define WD_WCLR			0x24
++#define WD_WCRR			0x28
++#define WD_WLDR			0x2c
++#define WD_WTGR			0x30
++#define WD_WWPS			0x34
++#define WD_WSPR			0x48
++#define GLASS_WDT_SECONDS	30
++
++static void glass_wdt_wait(void)
++{
++	int i;
++
++	for (i = 0; i < 100000 && readl_relaxed(GLASS_WDT2 + WD_WWPS); i++)
++		cpu_relax();
++}
++
++static void glass_wdt_rearm(void)
++{
++	writel_relaxed(0x2, GLASS_WDT2_CLKCTRL);	/* MODULEMODE = enabled */
++	writel_relaxed(0xaaaa, GLASS_WDT2 + WD_WSPR);	/* stop */
++	glass_wdt_wait();
++	writel_relaxed(0x5555, GLASS_WDT2 + WD_WSPR);
++	glass_wdt_wait();
++	writel_relaxed(1 << 5, GLASS_WDT2 + WD_WCLR);	/* prescaler on, PTV 0 */
++	glass_wdt_wait();
++	writel_relaxed(0xffffffffUL - GLASS_WDT_SECONDS * 32768UL + 1,
++		       GLASS_WDT2 + WD_WLDR);
++	glass_wdt_wait();
++	writel_relaxed(readl_relaxed(GLASS_WDT2 + WD_WTGR) + 1,
++		       GLASS_WDT2 + WD_WTGR);		/* reload counter */
++	glass_wdt_wait();
++	writel_relaxed(0xbbbb, GLASS_WDT2 + WD_WSPR);	/* start */
++	glass_wdt_wait();
++	writel_relaxed(0x4444, GLASS_WDT2 + WD_WSPR);
++	glass_wdt_wait();
++}
++
+ static void glass_store(unsigned int word, unsigned long val)
+ {
+ 	unsigned long *p = (unsigned long *)phys_to_virt(GLASS_TRACE_PHYS) + word;
+@@ -40,6 +85,8 @@
+ 	unsigned long *sel = (unsigned long *)phys_to_virt(GLASS_TRACE_PHYS) + 1;
+ 
+ 	glass_store(0, GLASS_TRACE_MAGIC | stage);
++	glass_store(5, readl_relaxed(GLASS_WDT2 + WD_WCRR));
++	glass_wdt_rearm();
+ 	if (READ_ONCE(*sel) == (GLASS_RESET_MAGIC | stage)) {
+ 		writel_relaxed(1, GLASS_PRM_RSTCTRL);
+ 		while (1)

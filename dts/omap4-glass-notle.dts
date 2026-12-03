@@ -1,0 +1,622 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Google Glass Explorer Edition ("notle"), board rev V1.5 PROTO / XE-C.
+ *
+ * Derived from the downstream 3.4 board file arch/arm/mach-omap2/board-notle.c
+ * (android.googlesource.com/kernel/omap, branch glass-omap-xrx13b), using the
+ * EVT2+ GPIO table, and from omap4-kc1.dts.
+ *
+ * GPIO numbers: OMAP gpio N is <&gpio(N/32+1) (N%32)>.
+ */
+/dts-v1/;
+
+#include <dt-bindings/input/input.h>
+#include "omap443x.dtsi"
+
+/ {
+	model = "Google Glass Explorer Edition (notle)";
+	compatible = "google,notle", "ti,omap4430", "ti,omap4";
+
+	/* The eMMC is on mmc2; number it mmcblk0, as stock does. */
+	aliases {
+		mmc0 = &mmc2;
+		mmc1 = &mmc1;
+	};
+
+	chosen {
+		/* ttyS2 only reaches the micro-USB pins when the USB mux is in TTY mode */
+		stdout-path = &uart3;
+	};
+
+	/*
+	 * The XE-C has 2 GiB, but the bootloader's ATAG_MEM replaces this node
+	 * (ARM_ATAG_DTB_COMPAT) and stock runs with mem=1024M; so does this
+	 * kernel (kernelParams), until the upper GiB is known to be safe. The
+	 * first mainline boot used all 2 GiB and died with an imprecise external
+	 * abort while unpacking the initramfs.
+	 */
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x80000000 0x40000000>; /* 1 GiB */
+	};
+
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		/*
+		 * Same place and layout as the stock kernel's ram_console
+		 * (persistent_ram, "DBGC" header, Reed-Solomon ECC with 16 parity
+		 * bytes per 128-byte block, symsize 8, poly 0x11d: the defaults of
+		 * both the 3.4 and mainline code). With only a console zone of the
+		 * full size, the stock kernel shows this kernel's log as
+		 * /proc/last_kmsg after a warm reset, and the reverse. A long
+		 * power-button press is a cold reset and loses RAM.
+		 */
+		ramoops@a0000000 {
+			compatible = "ramoops";
+			reg = <0xa0000000 0x200000>;
+			no-map;
+			record-size = <0>;
+			console-size = <0x200000>;
+			ftrace-size = <0>;
+			pmsg-size = <0>;
+			ecc-size = <16>;
+		};
+
+		/*
+		 * Boot-stage breadcrumb (CONFIG_GLASS_BOOT_TRACE). Inside the stock
+		 * kernel's multimedia carveout, which it does not touch at boot.
+		 * Kept mapped: the kernel writes it through the linear map.
+		 */
+		/*
+		 * Stock "Notle Carveout": the secure ION heap (0xbc000000, 60 MiB)
+		 * and the secure monitor's SMC carveout (0xbfc00000, 3 MiB). The HS
+		 * firewalls can make these abort on access from the normal world.
+		 */
+		secure@bc000000 {
+			reg = <0xbc000000 0x4000000>;
+			no-map;
+		};
+
+		glass-trace@a6600000 {
+			reg = <0xa6600000 0x1000>;
+		};
+	};
+
+	gpio-keys {
+		compatible = "gpio-keys";
+		pinctrl-names = "default";
+		pinctrl-0 = <&camera_button_pins>;
+
+		key-camera {
+			label = "Camera";
+			gpios = <&gpio1 30 GPIO_ACTIVE_LOW>;	/* gpio_wk30 */
+			linux,code = <KEY_CAMERA>;
+			debounce-interval = <5>;
+			wakeup-source;
+		};
+	};
+
+	/*
+	 * BCM4330 Wi-Fi power (board-notle-wifi.c): on V1.5 boards WL_RST_N
+	 * (gpio43) is the WLAN power enable, modelled by stock as the fixed
+	 * "vmmc" regulator of MMC5 with a 70 ms startup delay. Declared at
+	 * 2.0 V like stock: the BCM4330's SDIO OCR does not include the 1.8 V
+	 * window, and mmc then refuses the card ("no support for card's volts").
+	 */
+	wlan_en: wlan-en-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "wlan-en";
+		regulator-min-microvolt = <2000000>;
+		regulator-max-microvolt = <2000000>;
+		gpio = <&gpio2 11 GPIO_ACTIVE_HIGH>;	/* gpio43, WL_RST_N */
+		enable-active-high;
+		startup-delay-us = <70000>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&wlan_ctrl_pins>;
+	};
+
+	/* The BCM4330 needs the TWL6030 32 kHz clock (CLK32KG) as its sleep clock. */
+	wlan_pwrseq: wlan-pwrseq {
+		compatible = "mmc-pwrseq-simple";
+		clocks = <&twl 0>;
+		clock-names = "ext_clock";
+	};
+};
+
+&gpio2 {
+	/*
+	 * USB / UART mux on the micro-USB data lines (notle-usb-mux.c):
+	 * cb0 = gpio46, cb1 = gpio45. cb0=1 cb1=0 is USB; cb0=0 cb1=1 routes
+	 * UART3 (console) instead; both low leaves the lines floating, which is
+	 * the reset state, so USB does not work unless this is set.
+	 */
+	usb-mux-cb0-hog {
+		gpio-hog;
+		gpios = <14 GPIO_ACTIVE_HIGH>;	/* gpio46 */
+		output-high;
+		line-name = "usb_mux_cb0";
+	};
+
+	usb-mux-cb1-hog {
+		gpio-hog;
+		gpios = <13 GPIO_ACTIVE_HIGH>;	/* gpio45 */
+		output-low;
+		line-name = "usb_mux_cb1";
+	};
+};
+
+&gpio3 {
+	/*
+	 * Keep the display path out of reset as the bootloader left it until a
+	 * real panel/FPGA driver exists (stock requests both as output-high).
+	 */
+	lcd-rst-hog {
+		gpio-hog;
+		gpios = <30 GPIO_ACTIVE_HIGH>;	/* gpio94, LCD_RST_N */
+		output-high;
+		line-name = "lcd_rst_n";
+	};
+
+	fpga-creset-hog {
+		gpio-hog;
+		gpios = <23 GPIO_ACTIVE_HIGH>;	/* gpio87, FPGA_CRESET_B */
+		output-high;
+		line-name = "fpga_creset_b";
+	};
+};
+
+&gpio6 {
+	/* BCM_WLAN_WAKE (host -> chip); stock drives it high and leaves it. */
+	wlan-wake-hog {
+		gpio-hog;
+		gpios = <10 GPIO_ACTIVE_HIGH>;	/* gpio170 */
+		output-high;
+		line-name = "wlan_wake";
+	};
+};
+
+&omap4_pmx_core {
+	pinctrl-names = "default";
+	pinctrl-0 = <&usb_mux_pins &display_ctrl_pins>;
+
+	usb_mux_pins: usb-mux-pins {
+		pinctrl-single,pins = <
+			OMAP4_IOPAD(0x06a, PIN_OUTPUT | MUX_MODE3)	/* gpmc_a21.gpio45, USB_MUX_CB1 */
+			OMAP4_IOPAD(0x06c, PIN_OUTPUT | MUX_MODE3)	/* gpmc_a22.gpio46, USB_MUX_CB0 */
+		>;
+	};
+
+	display_ctrl_pins: display-ctrl-pins {
+		pinctrl-single,pins = <
+			OMAP4_IOPAD(0x0d6, PIN_OUTPUT | MUX_MODE3)	/* usbb1_ulpitll_dat6.gpio94, LCD_RST_N */
+			OMAP4_IOPAD(0x0c8, PIN_OUTPUT | MUX_MODE3)	/* usbb1_ulpitll_nxt.gpio87, FPGA_CRESET_B */
+			OMAP4_IOPAD(0x0c4, PIN_INPUT | MUX_MODE3)	/* usbb1_ulpitll_stp.gpio85, FPGA_CDONE */
+		>;
+	};
+
+	/* DISPC2 24-bit DPI, the same pads as PandaBoard (dispc2_*, mode 5) */
+	dss_dpi_pins: dss-dpi-pins {
+		pinctrl-single,pins = <
+			OMAP4_IOPAD(0x162, PIN_OUTPUT | MUX_MODE5)	/* dispc2_data23 */
+			OMAP4_IOPAD(0x164, PIN_OUTPUT | MUX_MODE5)	/* dispc2_data22 */
+			OMAP4_IOPAD(0x166, PIN_OUTPUT | MUX_MODE5)	/* dispc2_data21 */
+			OMAP4_IOPAD(0x168, PIN_OUTPUT | MUX_MODE5)	/* dispc2_data20 */
+			OMAP4_IOPAD(0x16a, PIN_OUTPUT | MUX_MODE5)	/* dispc2_data19 */
+			OMAP4_IOPAD(0x16c, PIN_OUTPUT | MUX_MODE5)	/* dispc2_data18 */
+			OMAP4_IOPAD(0x16e, PIN_OUTPUT | MUX_MODE5)	/* dispc2_data15 */
+			OMAP4_IOPAD(0x170, PIN_OUTPUT | MUX_MODE5)	/* dispc2_data14 */
+			OMAP4_IOPAD(0x172, PIN_OUTPUT | MUX_MODE5)	/* dispc2_data13 */
+			OMAP4_IOPAD(0x174, PIN_OUTPUT | MUX_MODE5)	/* dispc2_data12 */
+			OMAP4_IOPAD(0x176, PIN_OUTPUT | MUX_MODE5)	/* dispc2_data11 */
+			OMAP4_IOPAD(0x1b4, PIN_OUTPUT | MUX_MODE5)	/* dispc2_data10 */
+			OMAP4_IOPAD(0x1b6, PIN_OUTPUT | MUX_MODE5)	/* dispc2_data9 */
+			OMAP4_IOPAD(0x1b8, PIN_OUTPUT | MUX_MODE5)	/* dispc2_data16 */
+			OMAP4_IOPAD(0x1ba, PIN_OUTPUT | MUX_MODE5)	/* dispc2_data17 */
+			OMAP4_IOPAD(0x1bc, PIN_OUTPUT | MUX_MODE5)	/* dispc2_hsync */
+			OMAP4_IOPAD(0x1be, PIN_OUTPUT | MUX_MODE5)	/* dispc2_pclk */
+			OMAP4_IOPAD(0x1c0, PIN_OUTPUT | MUX_MODE5)	/* dispc2_vsync */
+			OMAP4_IOPAD(0x1c2, PIN_OUTPUT | MUX_MODE5)	/* dispc2_de */
+			OMAP4_IOPAD(0x1c4, PIN_OUTPUT | MUX_MODE5)	/* dispc2_data8 */
+			OMAP4_IOPAD(0x1c6, PIN_OUTPUT | MUX_MODE5)	/* dispc2_data7 */
+			OMAP4_IOPAD(0x1c8, PIN_OUTPUT | MUX_MODE5)	/* dispc2_data6 */
+			OMAP4_IOPAD(0x1ca, PIN_OUTPUT | MUX_MODE5)	/* dispc2_data5 */
+			OMAP4_IOPAD(0x1cc, PIN_OUTPUT | MUX_MODE5)	/* dispc2_data4 */
+			OMAP4_IOPAD(0x1ce, PIN_OUTPUT | MUX_MODE5)	/* dispc2_data3 */
+			OMAP4_IOPAD(0x1d0, PIN_OUTPUT | MUX_MODE5)	/* dispc2_data2 */
+			OMAP4_IOPAD(0x1d2, PIN_OUTPUT | MUX_MODE5)	/* dispc2_data1 */
+			OMAP4_IOPAD(0x1d4, PIN_OUTPUT | MUX_MODE5)	/* dispc2_data0 */
+		>;
+	};
+
+	/* iCE40 FPGA register interface (and bitstream loading) */
+	mcspi1_pins: mcspi1-pins {
+		pinctrl-single,pins = <
+			OMAP4_IOPAD(0x132, PIN_INPUT | MUX_MODE0)	/* mcspi1_clk */
+			OMAP4_IOPAD(0x134, PIN_INPUT | MUX_MODE0)	/* mcspi1_somi */
+			OMAP4_IOPAD(0x136, PIN_INPUT | MUX_MODE0)	/* mcspi1_simo */
+			OMAP4_IOPAD(0x138, PIN_INPUT | MUX_MODE0)	/* mcspi1_cs0 */
+		>;
+	};
+
+	uart3_pins: uart3-pins {
+		pinctrl-single,pins = <
+			OMAP4_IOPAD(0x144, PIN_INPUT | MUX_MODE0)		/* uart3_rx_irrx */
+			OMAP4_IOPAD(0x146, PIN_OUTPUT | MUX_MODE0)		/* uart3_tx_irtx */
+		>;
+	};
+
+	i2c1_pins: i2c1-pins {
+		pinctrl-single,pins = <
+			OMAP4_IOPAD(0x122, PIN_INPUT_PULLUP | MUX_MODE0)	/* i2c1_scl */
+			OMAP4_IOPAD(0x124, PIN_INPUT_PULLUP | MUX_MODE0)	/* i2c1_sda */
+		>;
+	};
+
+	i2c3_pins: i2c3-pins {
+		pinctrl-single,pins = <
+			OMAP4_IOPAD(0x12a, PIN_INPUT_PULLUP | MUX_MODE0)	/* i2c3_scl */
+			OMAP4_IOPAD(0x12c, PIN_INPUT_PULLUP | MUX_MODE0)	/* i2c3_sda */
+		>;
+	};
+
+	i2c4_pins: i2c4-pins {
+		pinctrl-single,pins = <
+			OMAP4_IOPAD(0x12e, PIN_INPUT_PULLUP | MUX_MODE0)	/* i2c4_scl */
+			OMAP4_IOPAD(0x130, PIN_INPUT_PULLUP | MUX_MODE0)	/* i2c4_sda */
+		>;
+	};
+
+	mmc2_pins: mmc2-pins {
+		pinctrl-single,pins = <
+			OMAP4_IOPAD(0x040, PIN_INPUT_PULLUP | MUX_MODE1)	/* sdmmc2_dat0 */
+			OMAP4_IOPAD(0x042, PIN_INPUT_PULLUP | MUX_MODE1)	/* sdmmc2_dat1 */
+			OMAP4_IOPAD(0x044, PIN_INPUT_PULLUP | MUX_MODE1)	/* sdmmc2_dat2 */
+			OMAP4_IOPAD(0x046, PIN_INPUT_PULLUP | MUX_MODE1)	/* sdmmc2_dat3 */
+			OMAP4_IOPAD(0x048, PIN_INPUT_PULLUP | MUX_MODE1)	/* sdmmc2_dat4 */
+			OMAP4_IOPAD(0x04a, PIN_INPUT_PULLUP | MUX_MODE1)	/* sdmmc2_dat5 */
+			OMAP4_IOPAD(0x04c, PIN_INPUT_PULLUP | MUX_MODE1)	/* sdmmc2_dat6 */
+			OMAP4_IOPAD(0x04e, PIN_INPUT_PULLUP | MUX_MODE1)	/* sdmmc2_dat7 */
+			OMAP4_IOPAD(0x082, PIN_INPUT_PULLUP | MUX_MODE1)	/* sdmmc2_clk */
+			OMAP4_IOPAD(0x084, PIN_INPUT_PULLUP | MUX_MODE1)	/* sdmmc2_cmd */
+		>;
+	};
+
+	/* BCM4330 Wi-Fi: SDIO on MMC5 and its control GPIOs (stock evt2_board_mux) */
+	mmc5_pins: mmc5-pins {
+		pinctrl-single,pins = <
+			OMAP4_IOPAD(0x148, PIN_INPUT_PULLUP | MUX_MODE0)	/* sdmmc5_clk */
+			OMAP4_IOPAD(0x14a, PIN_INPUT_PULLUP | MUX_MODE0)	/* sdmmc5_cmd */
+			OMAP4_IOPAD(0x14c, PIN_INPUT_PULLUP | MUX_MODE0)	/* sdmmc5_dat0 */
+			OMAP4_IOPAD(0x14e, PIN_INPUT_PULLUP | MUX_MODE0)	/* sdmmc5_dat1 */
+			OMAP4_IOPAD(0x150, PIN_INPUT_PULLUP | MUX_MODE0)	/* sdmmc5_dat2 */
+			OMAP4_IOPAD(0x152, PIN_INPUT_PULLUP | MUX_MODE0)	/* sdmmc5_dat3 */
+		>;
+	};
+
+	wlan_ctrl_pins: wlan-ctrl-pins {
+		pinctrl-single,pins = <
+			OMAP4_IOPAD(0x066, PIN_OUTPUT | MUX_MODE3)	/* gpmc_a19.gpio43, WL_RST_N */
+			OMAP4_IOPAD(0x17a, PIN_OUTPUT | MUX_MODE3)	/* usbb2_hsic_strobe.gpio170, BCM_WLAN_WAKE */
+		>;
+	};
+
+	/* BCM4330 Bluetooth: UART2 with flow control, and its control GPIOs */
+	uart2_pins: uart2-pins {
+		pinctrl-single,pins = <
+			OMAP4_IOPAD(0x118, PIN_INPUT_PULLUP | MUX_MODE0)	/* uart2_cts */
+			OMAP4_IOPAD(0x11a, PIN_OUTPUT | MUX_MODE0)		/* uart2_rts */
+			OMAP4_IOPAD(0x11c, PIN_INPUT_PULLUP | MUX_MODE0)	/* uart2_rx */
+			OMAP4_IOPAD(0x11e, PIN_OUTPUT | MUX_MODE0)		/* uart2_tx */
+		>;
+	};
+
+	bt_ctrl_pins: bt-ctrl-pins {
+		pinctrl-single,pins = <
+			OMAP4_IOPAD(0x070, PIN_OUTPUT | MUX_MODE3)	/* gpmc_a24.gpio48, WL_BT_REG_ON */
+			OMAP4_IOPAD(0x0fc, PIN_OUTPUT | MUX_MODE3)	/* abe_mcbsp2_fsx.gpio113, BT_RST_N */
+			OMAP4_IOPAD(0x058, PIN_OUTPUT | MUX_MODE3)	/* gpmc_ad12.gpio36, BCM_BT_WAKE */
+		>;
+	};
+
+	usb_otg_hs_pins: usb-otg-hs-pins {
+		pinctrl-single,pins = <
+			OMAP4_IOPAD(0x194, PIN_OUTPUT_PULLDOWN | MUX_MODE0)	/* usba0_otg_ce */
+			OMAP4_IOPAD(0x196, PIN_INPUT | MUX_MODE0)		/* usba0_otg_dp */
+			OMAP4_IOPAD(0x198, PIN_INPUT | MUX_MODE0)		/* usba0_otg_dm */
+		>;
+	};
+};
+
+&omap4_pmx_wkup {
+	camera_button_pins: camera-button-pins {
+		pinctrl-single,pins = <
+			OMAP4_IOPAD(0x056, PIN_INPUT_PULLUP | MUX_MODE3)	/* fref_clk3_req.gpio_wk30 */
+		>;
+	};
+
+	touchpad_pins: touchpad-pins {
+		pinctrl-single,pins = <
+			OMAP4_IOPAD(0x046, PIN_INPUT_PULLUP | MUX_MODE3)	/* sim_cd.gpio_wk3 */
+		>;
+	};
+};
+
+/*
+ * WDT2 (0x4a314000). The patched decompressor arms it (30 s) so that any
+ * hang ends in a warm reset back to stock instead of needing a cold
+ * power-button reset. Keep ti-sysc from soft-resetting and disabling it
+ * at init; omap_wdt (omap_wdt.early_enable=1) takes it over later.
+ */
+&l4_wkup {
+	segment@10000 {
+		target-module@4000 {
+			ti,no-reset-on-init;
+			ti,no-idle-on-init;
+		};
+	};
+};
+
+/*
+ * SGX540 at 307.2 MHz from DPLL_PER M7, the stock OPP100 GPU rate (stock 3.4
+ * opp4xxx_data.c) and what Maemo Leste uses on the Droid 4 (omap443x.dtsi).
+ */
+&sgx_module {
+	assigned-clocks = <&l3_gfx_clkctrl OMAP4_GPU_CLKCTRL 24>,
+			  <&dpll_per_m7x2_ck>;
+	assigned-clock-rates = <0>, <307200000>;
+	assigned-clock-parents = <&dpll_per_m7x2_ck>;
+};
+
+&dss {
+	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&dss_dpi_pins>;
+	/*
+	 * DSS functional clock at 86.4 MHz (DPLL_PER 1728 MHz / 20), so DPI
+	 * runs 1:1 at 86.4 MHz, the pixel clock stock used. omapdrm computes
+	 * exactly this, but its clk_set_rate() on the DSS clock gate does not
+	 * reach dpll_per_m5x2 (left at 172.8 MHz), which drove the FPGA at
+	 * twice the rate.
+	 */
+	assigned-clocks = <&dpll_per_m5x2_ck>;
+	assigned-clock-rates = <86400000>;
+
+	port {
+		dpi_out: endpoint {
+			remote-endpoint = <&lcd_in>;
+			data-lines = <24>;
+		};
+	};
+};
+
+/*
+ * No &dsi2: with it, omapdrm clocks LCD2 from the DSI2 PLL, which fails to lock
+ * here ("cannot lock DSS DPLL"). Without it DPI divides the DSS functional
+ * clock instead: DPLL_PER 1536 MHz / 9 = 170.67 MHz, / 2 = 85.33 MHz, the
+ * stock pixel clock.
+ */
+
+&mcspi1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&mcspi1_pins>;
+
+	/*
+	 * LCoS display: the iCE40 FPGA (LCoS controller and LED driver) on SPI,
+	 * the panel's own registers at 0x49 on i2c4. The bootloader loads the
+	 * FPGA bitstream. Driver: nix/display-driver/notle-display.c (module).
+	 */
+	display@0 {
+		compatible = "google,notle-display";
+		reg = <0>;
+		spi-max-frequency = <1000000>;
+		spi-cpol;
+		spi-cpha;
+		google,panel-i2c-bus = <&i2c4>;
+
+		port {
+			lcd_in: endpoint {
+				remote-endpoint = <&dpi_out>;
+			};
+		};
+	};
+};
+
+&uart3 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart3_pins>;
+	interrupts-extended = <&wakeupgen GIC_SPI 74 IRQ_TYPE_LEVEL_HIGH
+			       &omap4_pmx_core OMAP4_UART3_RX>;
+};
+
+&i2c1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c1_pins>;
+	clock-frequency = <400000>;
+
+	twl: twl@48 {
+		reg = <0x48>;
+		#clock-cells = <1>;	/* 0 = CLK32KG (clk-twl), the BCM4330 sleep clock */
+		/* IRQ# = 7 */
+		interrupts = <GIC_SPI 7 IRQ_TYPE_LEVEL_HIGH>; /* IRQ_SYS_1N cascaded to gic */
+		system-power-controller;
+	};
+
+	fuel-gauge@55 {
+		compatible = "ti,bq27520";
+		reg = <0x55>;
+	};
+};
+
+&i2c2 {
+	status = "disabled";	/* registered but empty on stock */
+};
+
+&i2c3 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c3_pins>;
+	clock-frequency = <400000>;
+
+	/* Synaptics TM2240 side touchpad */
+	touchpad@20 {
+		compatible = "syna,rmi4-i2c";
+		reg = <0x20>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&touchpad_pins>;
+		interrupts-extended = <&gpio1 3 IRQ_TYPE_LEVEL_LOW>;	/* gpio_wk3 */
+		vdd-supply = <&vusim>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		rmi4-f01@1 {
+			reg = <0x01>;
+			syna,nosleep-mode = <1>;
+		};
+
+		rmi4-f11@11 {
+			reg = <0x11>;
+			touchscreen-inverted-y;
+			syna,sensor-type = <2>;	/* touchpad */
+		};
+	};
+};
+
+&i2c4 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c4_pins>;
+	clock-frequency = <400000>;
+
+	/*
+	 * Not described yet: panel-notle-panel@49 (needs a driver),
+	 * ltr506als@3a, glasshub MCU @35 (needs a driver).
+	 */
+
+	imu@68 {
+		compatible = "invensense,mpu9150";
+		reg = <0x68>;
+		interrupts-extended = <&gpio1 4 IRQ_TYPE_LEVEL_HIGH>;	/* gpio_wk4 */
+		vdd-supply = <&vaux2>;
+		invensense,level-shifter;
+	};
+};
+
+&mmc1 {
+	status = "disabled";
+};
+
+&mmc2 {
+	/* eMMC */
+	pinctrl-names = "default";
+	pinctrl-0 = <&mmc2_pins>;
+	vmmc-supply = <&vaux1>;
+	ti,non-removable;
+	bus-width = <8>;
+};
+
+&mmc3 {
+	status = "disabled";
+};
+
+&mmc4 {
+	status = "disabled";
+};
+
+/*
+ * BCM4330 Wi-Fi (brcmfmac). In-band SDIO interrupts for now; the
+ * out-of-band host-wake line is gpio_wk0 (sim_io pad) if suspend needs it.
+ */
+&mmc5 {
+	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&mmc5_pins>;
+	vmmc-supply = <&wlan_en>;
+	mmc-pwrseq = <&wlan_pwrseq>;
+	bus-width = <4>;
+	non-removable;
+	cap-power-off-card;
+	keep-power-in-suspend;
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	wifi@1 {
+		compatible = "brcm,bcm4330-fmac", "brcm,bcm4329-fmac";
+		reg = <1>;
+	};
+};
+
+/* BCM4330 Bluetooth (hci_uart, BCM protocol), stock ttyO1 */
+&uart2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart2_pins>;
+	status = "okay";
+
+	bluetooth {
+		compatible = "brcm,bcm4330-bt";
+		pinctrl-names = "default";
+		pinctrl-0 = <&bt_ctrl_pins>;
+		shutdown-gpios = <&gpio2 16 GPIO_ACTIVE_HIGH>;	/* gpio48, WL_BT_REG_ON */
+		reset-gpios = <&gpio4 17 GPIO_ACTIVE_LOW>;	/* gpio113, BT_RST_N */
+		device-wakeup-gpios = <&gpio2 4 GPIO_ACTIVE_HIGH>;	/* gpio36, BCM_BT_WAKE */
+		clocks = <&twl 0>;
+		clock-names = "lpo";
+		max-speed = <3000000>;
+	};
+};
+
+&usb_otg_hs {
+	pinctrl-names = "default";
+	pinctrl-0 = <&usb_otg_hs_pins>;
+	interface-type = <1>;
+	mode = <3>;
+	power = <50>;
+};
+
+&usbhshost {
+	status = "disabled";
+};
+
+#include "twl6030.dtsi"
+#include "twl6030_omap4.dtsi"
+
+&twl_usb_comparator {
+	usb-supply = <&vusb>;
+};
+
+/* eMMC, 2.9 V */
+&vaux1 {
+	regulator-min-microvolt = <2900000>;
+	regulator-max-microvolt = <2900000>;
+	regulator-always-on;
+};
+
+/* Sensors and camera, 2.8 V */
+&vaux2 {
+	regulator-min-microvolt = <2800000>;
+	regulator-max-microvolt = <2800000>;
+	regulator-always-on;
+};
+
+/* 1.2 V, always on in the stock kernel; consumer unknown (display path?) */
+&vaux3 {
+	regulator-min-microvolt = <1200000>;
+	regulator-max-microvolt = <1200000>;
+	regulator-always-on;
+};
+
+/*
+ * Touchpad supply, 3.0 V like stock (board-notle.c). The bootloader leaves it
+ * unprogrammed (VUSIM_CFG_VOLTAGE = 0x80: WR_S, selector 0, so it is off and
+ * the touchpad does not answer); glass-twl6030-ldo-unset.patch lets the
+ * regulator core set it instead of failing to register.
+ */
+&vusim {
+	regulator-min-microvolt = <3000000>;
+	regulator-max-microvolt = <3000000>;
+	regulator-always-on;
+};
+
+&vana {
+	regulator-always-on;
+};

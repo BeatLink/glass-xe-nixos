@@ -1,0 +1,19 @@
+--- a/drivers/regulator/twl6030-regulator.c
++++ b/drivers/regulator/twl6030-regulator.c
+@@ -275,6 +275,16 @@
+ 	if (info->flags & TWL_6030_WARM_RESET)
+ 		vsel &= ~TWL6030_VREG_VOLTAGE_WR_S;
+ 
++	/*
++	 * Selector 0 is "0 V": the LDO was never programmed. The Google Glass
++	 * bootloader leaves VUSIM (the touchpad supply) at 0x80, WR_S with
++	 * selector 0, which read back as an out-of-range selector and failed
++	 * registration with -EINVAL. Let the regulator core apply the
++	 * constraint voltage instead.
++	 */
++	if (vsel >= 0 && (vsel & ~TWL6030_VREG_VOLTAGE_WR_S) == 0)
++		return -ENOTRECOVERABLE;
++
+ 	return vsel;
+ }
+ 

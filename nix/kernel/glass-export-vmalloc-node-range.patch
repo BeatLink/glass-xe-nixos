@@ -1,0 +1,15 @@
+Export __vmalloc_node_range_noprof for the out-of-tree PowerVR SGX driver
+(nix/sgx-driver), which allocates vmalloc memory with a caller-chosen
+pgprot (uncached / write-combined). Maemo Leste's Droid 4 kernel carries
+the same export.
+
+--- a/mm/vmalloc.c
++++ b/mm/vmalloc.c
+@@ -3964,6 +3964,7 @@
+ 
+ 	return NULL;
+ }
++EXPORT_SYMBOL_GPL(__vmalloc_node_range_noprof);
+ 
+ /**
+  * __vmalloc_node - allocate virtually contiguous memory

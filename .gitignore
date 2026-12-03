@@ -1,0 +1,14 @@
+result
+result-*
+# Local-only material kept next to the repo, never committed:
+# stock partition dumps, device dumps (serial number, MAC), vendor firmware, source trees
+/backup/
+/backup-md5-check.txt
+/hw-info/
+/firmware/
+/src/
+
+# keys/: only public keys and the README are tracked
+/keys/*
+!/keys/*.pub
+!/keys/README.md

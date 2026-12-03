@@ -1,0 +1,64 @@
+{
+  description = "Mainline Linux and a stripped-down NixOS for Google Glass Explorer Edition (notle)";
+
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+
+  outputs =
+    { self, nixpkgs }:
+    let
+      system = "x86_64-linux";
+      pkgs = nixpkgs.legacyPackages.${system};
+
+      # Cross-compiled from x86_64: there is no armv7l binary cache.
+      glass = nixpkgs.lib.nixosSystem {
+        modules = [ ./nix/nixos/configuration.nix ];
+      };
+      kernel = glass.config.boot.kernelPackages.kernel;
+      initramfs = kernel.initramfs;
+      mkBootImg = pkgs.callPackage ./nix/bootimg { };
+
+      cmdline =
+        extra:
+        builtins.concatStringsSep " " (
+          glass.config.boot.kernelParams ++ [ "rdinit=/init" "loglevel=7" ] ++ extra
+        );
+    in
+    {
+      nixosConfigurations.glass = glass;
+
+      packages.${system} = {
+        inherit kernel initramfs;
+        kernel-config = kernel.configfile;
+        system = glass.config.system.build.toplevel;
+        sgx-driver = glass.config.boot.kernelPackages.callPackage ./nix/sgx-driver { };
+        mesa-sgx = glass.pkgs.callPackage ./nix/sgx-userspace/mesa.nix { };
+        sgx-ddk-um = glass.pkgs.callPackage ./nix/sgx-userspace/ddk-um.nix {
+          inherit (self.packages.${system}) mesa-sgx;
+        };
+
+        # Boots whatever /data/nixos/system points at; falls back to the rescue shell.
+        bootimg = mkBootImg {
+          name = "glass-boot";
+          inherit kernel;
+          cmdline = cmdline [ ];
+        };
+
+        # Always the USB rescue shell; the first boot test.
+        rescue-bootimg = mkBootImg {
+          name = "glass-rescue-boot";
+          inherit kernel;
+          cmdline = cmdline [ "glass.rescue" ];
+        };
+
+        default = self.packages.${system}.rescue-bootimg;
+      };
+
+      devShells.${system}.default = pkgs.mkShell {
+        packages = with pkgs; [
+          android-tools
+          dtc
+          python3
+        ];
+      };
+    };
+}

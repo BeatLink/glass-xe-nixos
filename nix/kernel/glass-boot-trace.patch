@@ -1,0 +1,217 @@
+diff -ruN a/arch/arm/boot/compressed/misc.c b/arch/arm/boot/compressed/misc.c
+--- a/arch/arm/boot/compressed/misc.c
++++ b/arch/arm/boot/compressed/misc.c
+@@ -119,10 +119,79 @@
+ 	putstr("\n\n");
+ 	putstr(x);
+ 	putstr("\n\n -- System halted");
++#ifdef CONFIG_GLASS_BOOT_TRACE
++	*(volatile unsigned long *)0xa6600000UL = 0x4753000eUL;
++#endif
+ 
+ 	while(1);	/* Halt */
+ }
+ 
++#ifdef CONFIG_GLASS_BOOT_TRACE
++/*
++ * Glass bring-up without a serial console: arm the OMAP4 WDT2 so any hang
++ * ends in a warm reset back to the stock system, and leave stage numbers
++ * in RAM that survive that reset (read with devmem from stock Android).
++ * The decompressor maps only the first 256 MiB of RAM cacheable, so these
++ * physical writes go straight to memory.
++ */
++#define GLASS_TRACE_PHYS	0xa6600000UL
++#define GLASS_TRACE_MAGIC	0x47530000UL	/* "GS" */
++#define WDT2_BASE		0x4a314000UL
++#define WDT2_CLKCTRL		0x4a307830UL	/* CM_WKUP_WDTIMER2_CLKCTRL */
++#define WD_WCLR			0x24
++#define WD_WLDR			0x2c
++#define WD_WTGR			0x30
++#define WD_WWPS			0x34
++#define WD_WSPR			0x48
++
++static inline void glass_w32(unsigned long a, unsigned long v)
++{
++	*(volatile unsigned long *)a = v;
++}
++
++static inline unsigned long glass_r32(unsigned long a)
++{
++	return *(volatile unsigned long *)a;
++}
++
++static void glass_trace(unsigned long stage)
++{
++	glass_w32(GLASS_TRACE_PHYS, GLASS_TRACE_MAGIC | stage);
++}
++
++static void glass_wdt_wait(void)
++{
++	int i;
++
++	for (i = 0; i < 1000000 && glass_r32(WDT2_BASE + WD_WWPS); i++)
++		;
++}
++
++static void glass_wdt_arm(unsigned int seconds)
++{
++	glass_w32(WDT2_CLKCTRL, 0x2);		/* MODULEMODE = enabled */
++	for (int i = 0; i < 100000 && (glass_r32(WDT2_CLKCTRL) & 0x30000); i++)
++		;
++	glass_w32(WDT2_BASE + WD_WSPR, 0xaaaa);	/* stop */
++	glass_wdt_wait();
++	glass_w32(WDT2_BASE + WD_WSPR, 0x5555);
++	glass_wdt_wait();
++	glass_w32(WDT2_BASE + WD_WCLR, 1 << 5);	/* prescaler on, PTV 0: 32768 Hz */
++	glass_wdt_wait();
++	glass_w32(WDT2_BASE + WD_WLDR, 0xffffffffUL - seconds * 32768UL + 1);
++	glass_wdt_wait();
++	glass_w32(WDT2_BASE + WD_WTGR, glass_r32(WDT2_BASE + WD_WTGR) + 1);
++	glass_wdt_wait();
++	glass_w32(WDT2_BASE + WD_WSPR, 0xbbbb);	/* start */
++	glass_wdt_wait();
++	glass_w32(WDT2_BASE + WD_WSPR, 0x4444);
++	glass_wdt_wait();
++}
++#else
++static inline void glass_trace(unsigned long stage) { }
++static inline void glass_wdt_arm(unsigned int seconds) { }
++#endif
++
+ asmlinkage void __div0(void)
+ {
+ 	error("Attempting division by 0!");
+@@ -140,6 +207,9 @@
+ 	free_mem_end_ptr	= free_mem_ptr_end_p;
+ 	__machine_arch_type	= arch_id;
+ 
++	glass_wdt_arm(30);
++	glass_trace(1);
++
+ #ifdef CONFIG_ARCH_EP93XX
+ 	ep93xx_decomp_setup();
+ #endif
+@@ -152,6 +222,7 @@
+ 		error("decompressor returned an error");
+ 	else
+ 		putstr(" done, booting the kernel.\n");
++	glass_trace(2);
+ }
+ 
+ void __fortify_panic(const u8 reason, size_t avail, size_t size)
+diff -ruN a/arch/arm/kernel/setup.c b/arch/arm/kernel/setup.c
+--- a/arch/arm/kernel/setup.c
++++ b/arch/arm/kernel/setup.c
+@@ -6,6 +6,7 @@
+  */
+ #include <linux/efi.h>
+ #include <linux/export.h>
++#include <linux/glass_trace.h>
+ #include <linux/kernel.h>
+ #include <linux/stddef.h>
+ #include <linux/ioport.h>
+@@ -1155,6 +1156,7 @@
+ 	early_ioremap_reset();
+ 
+ 	paging_init(mdesc);
++	glass_trace(3);
+ 	kasan_init();
+ 	request_standard_resources(mdesc);
+ 
+diff -ruN a/include/linux/glass_trace.h b/include/linux/glass_trace.h
+--- a/include/linux/glass_trace.h
++++ b/include/linux/glass_trace.h
+@@ -0,0 +1,12 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/* Glass bring-up breadcrumbs, see init/glass_trace.c. */
++#ifndef _LINUX_GLASS_TRACE_H
++#define _LINUX_GLASS_TRACE_H
++
++#ifdef CONFIG_GLASS_BOOT_TRACE
++void glass_trace(unsigned long stage);
++#else
++static inline void glass_trace(unsigned long stage) { }
++#endif
++
++#endif
+diff -ruN a/init/glass_trace.c b/init/glass_trace.c
+--- a/init/glass_trace.c
++++ b/init/glass_trace.c
+@@ -0,0 +1,24 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Glass bring-up breadcrumbs: store the current boot stage at a fixed
++ * physical address that survives a warm (watchdog) reset and that the stock
++ * Android kernel leaves alone early on, so it can be read back there with
++ * "busybox devmem 0xa6600000". Only valid once the linear map exists
++ * (after paging_init).
++ */
++#include <linux/glass_trace.h>
++#include <linux/io.h>
++#include <asm/cacheflush.h>
++#include <asm/outercache.h>
++
++#define GLASS_TRACE_PHYS	0xa6600000UL
++#define GLASS_TRACE_MAGIC	0x47530000UL	/* "GS" */
++
++void glass_trace(unsigned long stage)
++{
++	unsigned long *p = phys_to_virt(GLASS_TRACE_PHYS);
++
++	WRITE_ONCE(*p, GLASS_TRACE_MAGIC | stage);
++	__cpuc_flush_dcache_area(p, sizeof(*p));
++	outer_flush_range(GLASS_TRACE_PHYS, GLASS_TRACE_PHYS + sizeof(*p));
++}
+diff -ruN a/init/main.c b/init/main.c
+--- a/init/main.c
++++ b/init/main.c
+@@ -13,6 +13,7 @@
+ #define DEBUG		/* Enable initcall_debug */
+ 
+ #include <linux/types.h>
++#include <linux/glass_trace.h>
+ #include <linux/export.h>
+ #include <linux/extable.h>
+ #include <linux/module.h>
+@@ -929,6 +930,7 @@
+ 	sort_main_extable();
+ 	trap_init();
+ 	mm_core_init();
++	glass_trace(4);
+ 	maple_tree_init();
+ 	poking_init();
+ 	ftrace_init();
+@@ -1294,6 +1296,7 @@
+ {
+ 	initcall_entry_t *fn;
+ 
++	glass_trace(0x10 + level);
+ 	parse_args(initcall_level_names[level],
+ 		   command_line, __start___param,
+ 		   __stop___param - __start___param,
+@@ -1466,6 +1469,7 @@
+ 	do_sysctl_args();
+ 
+ 	if (ramdisk_execute_command) {
++		glass_trace(7);
+ 		ret = run_init_process(ramdisk_execute_command);
+ 		if (!ret)
+ 			return 0;
+@@ -1550,7 +1554,9 @@
+ 	padata_init();
+ 	page_alloc_init_late();
+ 
++	glass_trace(5);
+ 	do_basic_setup();
++	glass_trace(6);
+ 
+ 	kunit_run_all_tests();
+ 
+diff -ruN a/init/Makefile b/init/Makefile
+--- a/init/Makefile
++++ b/init/Makefile
+@@ -60,3 +60,4 @@
+ 
+ $(obj)/version-timestamp.o: include/generated/utsversion.h
+ CFLAGS_version-timestamp.o := -include include/generated/utsversion.h
++obj-$(CONFIG_GLASS_BOOT_TRACE) += glass_trace.o
