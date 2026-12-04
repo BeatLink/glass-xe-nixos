@@ -71,6 +71,22 @@
     "/root" = { device = "/data/nixos/root"; fsType = "none"; options = [ "bind" ]; };
   };
 
+  # Stock Android's system (p8) and cache (p9) partitions, once reformatted
+  # for NixOS (README, "Running without Android"). Skipped while the labels
+  # are absent, so a Glass that keeps Android is unaffected.
+  fileSystems."/srv" = {
+    device = "/dev/disk/by-label/glass-extra";
+    fsType = "ext4";
+    options = [ "noatime" "nofail" ];
+  };
+  swapDevices = [
+    {
+      device = "/dev/disk/by-label/glass-swap";
+      priority = 1;
+      options = [ "nofail" ];
+    }
+  ];
+
   zramSwap = {
     enable = true;
     memoryPercent = 50;
@@ -161,10 +177,10 @@
   };
   # Where the Glass goes after a reboot: the kernel writes the reboot command
   # for the bootloader (nix/kernel/glass-reboot-reason.patch):
-  #   reboot                                     -> Android (boot partition)
+  #   reboot                                     -> boot partition
   #   systemctl reboot --reboot-argument=recovery -> this NixOS (recovery)
   #   systemctl reboot --reboot-argument=bootloader -> fastboot
-  # A crash or watchdog reset also boots Android.
+  # A crash or watchdog reset also boots the boot partition.
 
   # /var is on /data, so keep the journal across boots.
   services.journald.storage = "persistent";

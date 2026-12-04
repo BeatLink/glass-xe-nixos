@@ -2,7 +2,8 @@
 
 Mainline Linux 6.18 and a small NixOS for Google Glass Explorer Edition (XE-C, TI OMAP4430, codename
 `notle`). NixOS boots from the recovery partition and lives in a folder on the userdata partition, so stock
-Android stays installed and is still what the Glass boots at power-on.
+Android stays installed and is still what the Glass boots at power-on. Android can also be removed
+entirely; see [Running without Android](#running-without-android).
 
 Everything is built with Nix, cross-compiled from x86_64 Linux.
 
@@ -20,7 +21,7 @@ Everything is built with Nix, cross-compiled from x86_64 Linux.
 | Bluetooth | BCM4330 on UART2, BlueZ |
 | Battery gauge | bq27520 (`/sys/class/power_supply/bq27520-0`: capacity, status, voltage) |
 | IMU | MPU9150 accelerometer/gyro as IIO device `mpu9150` |
-| Reboot targets | `systemctl reboot` → Android; `systemctl reboot --reboot-argument=bootloader` → fastboot |
+| Reboot targets | `systemctl reboot` → boot partition (Android); `--reboot-argument=recovery` → recovery; `--reboot-argument=bootloader` → fastboot |
 
 Not yet: camera, audio, the light/proximity sensor, the glasshub MCU (head gestures, wink), suspend. Known issue: killing a
 GL client mid-frame and starting another at once has hung the Glass once (the hardware watchdog reset it).
@@ -72,8 +73,9 @@ system are built from source. On a host with little free memory, add `--cores 4 
 
 Nothing from Broadcom or Imagination is in this repository.
 
-- Wi-Fi firmware, NVRAM and the Bluetooth patch RAM are the Glass's own: stage 1 mounts the stock Android
-  system partition read-only at `/android/system` and the firmware directory links into it. linux-firmware's
+- Wi-Fi firmware, NVRAM and the Bluetooth patch RAM are the Glass's own: on first boot stage 1 copies them
+  from the stock Android system partition to `/var/lib/glass-firmware`, and the firmware directory links
+  there. linux-firmware's
   `brcmfmac4330-sdio.bin` does not start on this chip; the stock `fw_bcmdhd.bin` does.
 - The SGX kernel driver, user-mode libraries and Mesa fork are fetched from Maemo Leste at pinned revisions.
 
@@ -87,6 +89,27 @@ ssh -t root@172.16.42.1 'read -rsp "Password: " p; echo; wpa_passphrase "SSID" "
 ```
 
 USB stays the primary route; Wi-Fi gets a higher route metric.
+
+## Running without Android
+
+Once NixOS works from recovery, Android can go. Stage 1 has already copied the Wi-Fi/BT firmware to
+`/var/lib/glass-firmware` (check that the three files are there), so nothing else reads Android's partitions.
+
+1. Back up anything you want from Android's part of `/data` (photos are in `/data/media/0/DCIM`).
+2. RAM-test the current image with `fastboot boot`, then flash it to both `boot` and `recovery`. Power-on
+   then starts NixOS; recovery keeps a known-good copy.
+3. From NixOS, delete everything in `/data` except `nixos/` and `lost+found/`.
+4. Optionally reuse the system and cache partitions, which NixOS mounts by label when present:
+   `mkfs.ext4 -L glass-extra /dev/mmcblk0p8` (1 GiB at `/srv`) and
+   `mkswap -L glass-swap /dev/mmcblk0p9` (768 MiB swap, used after zram).
+
+Getting in without Android:
+
+- Hold the camera button and tap power with the Glass off. Let go of the camera button about 2 s after the
+  LED lights: fastboot (the LED then blinks slowly, the display stays off). Keep holding it for about 10 s:
+  the recovery partition boots.
+- From NixOS, `systemctl reboot --reboot-argument=bootloader` goes to fastboot.
+- To put stock Android back, flash the original `boot`, `system` and `recovery` images with fastboot.
 
 ## Hardware notes
 
@@ -107,7 +130,7 @@ Things that differ from what a mainline OMAP4 board expects:
 
 - System only (packages, services, out-of-tree modules): `scripts/deploy.sh ssh`, then reboot.
 - New kernel: `nix build .#bootimg`, RAM-test it with `fastboot boot` first, then
-  `fastboot flash recovery` and compare the partition's sha256 with the image. The deployed
+  `fastboot flash recovery` (and `boot`, without Android) and compare the partition's sha256 with the image. The deployed
   system's modules must match the kernel in recovery, so deploy and flash together.
 
 ## Boot test (no serial console)

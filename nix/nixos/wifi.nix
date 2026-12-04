@@ -1,32 +1,25 @@
 # BCM4330 combo chip: Wi-Fi (brcmfmac on MMC5) and Bluetooth (hci_uart BCM on
-# UART2). Firmware, NVRAM and Bluetooth patch RAM all come from the Glass's own
-# stock Android system partition, which stage 1 mounts read-only at
-# /android/system: no Broadcom file is committed here. linux-firmware's
+# UART2). Firmware, NVRAM and Bluetooth patch RAM are the Glass's own: stage 1
+# copies them from the stock Android system partition to
+# /var/lib/glass-firmware on first boot. No Broadcom file is committed here. linux-firmware's
 # brcmfmac4330-sdio.bin (5.90.195.114) never starts on this chip (F2 timeout);
 # stock's fw_bcmdhd.bin (5.90.195.122) does.
 { pkgs, ... }:
 
 let
-  android = "/android/system";
+  fw = "/var/lib/glass-firmware";
 
   firmware = pkgs.runCommand "glass-bcm4330-firmware" { } ''
     mkdir -p $out/lib/firmware/brcm
-    ln -s ${android}/vendor/firmware/fw_bcmdhd.bin $out/lib/firmware/brcm/brcmfmac4330-sdio.bin
+    ln -s ${fw}/fw_bcmdhd.bin $out/lib/firmware/brcm/brcmfmac4330-sdio.bin
     # brcmfmac tries <chip>.<root compatible>.txt, then <chip>.txt.
-    ln -s ${android}/etc/wifi/bcmdhd.cal $out/lib/firmware/brcm/brcmfmac4330-sdio.google,notle.txt
-    ln -s ${android}/etc/wifi/bcmdhd.cal $out/lib/firmware/brcm/brcmfmac4330-sdio.txt
+    ln -s ${fw}/bcmdhd.cal $out/lib/firmware/brcm/brcmfmac4330-sdio.google,notle.txt
+    ln -s ${fw}/bcmdhd.cal $out/lib/firmware/brcm/brcmfmac4330-sdio.txt
     # btbcm tries <name>.<root compatible>.hcd, then <name>.hcd.
-    ln -s ${android}/vendor/firmware/bcm4330.hcd $out/lib/firmware/brcm/BCM4330B1.hcd
+    ln -s ${fw}/bcm4330.hcd $out/lib/firmware/brcm/BCM4330B1.hcd
   '';
 in
 {
-  # Mounted by stage 1; listed so systemd knows about it.
-  fileSystems.${android} = {
-    device = "/dev/mmcblk0p8";
-    fsType = "ext4";
-    options = [ "ro" "noatime" "nofail" ];
-  };
-
   hardware.firmware = [ firmware ];
   # The NVRAM/patch RAM are symlinks out of the store; compression would
   # follow them at build time, where they do not exist.

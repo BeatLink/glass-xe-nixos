@@ -93,8 +93,8 @@ rescue() {
 # The Glass bootloader picks what to boot from a string in SAR RAM
 # (0x4a326a0c, 15 bytes: "recovery" boots the recovery partition, which holds
 # this image; "bootloader" stays in fastboot). It survives warm resets, so like
-# the stock kernel clear it at every boot: a crash or watchdog reset then lands
-# in Android. NixOS writes it again on an orderly reboot (glass-reboot-reason).
+# the stock kernel clear it at every boot: a crash or watchdog reset then boots
+# the boot partition. NixOS writes it again on an orderly reboot (glass-reboot-reason).
 reason_addr=0x4a326a0c
 log "reboot reason word was $(devmem $reason_addr 32)"
 for off in 0 4 8 12; do devmem $((reason_addr + off)) 32 0; done
@@ -141,12 +141,25 @@ fi
 mkdir -p /sysroot/etc
 cp $mid /sysroot/etc/machine-id
 
-# Stock Android's system partition, read-only: NixOS takes the BCM4330 NVRAM
-# and Bluetooth patch RAM from it (nix/nixos/wifi.nix). Mounted here so it is
-# there before udev loads brcmfmac / hci_uart and they request firmware.
-mkdir -p /sysroot/android/system
-mount -t ext4 -o ro,noatime /dev/mmcblk0p8 /sysroot/android/system ||
-	log "cannot mount /dev/mmcblk0p8 (Android system); no Wi-Fi/BT firmware"
+# BCM4330 firmware, NVRAM and Bluetooth patch RAM (nix/nixos/wifi.nix) live in
+# /var/lib/glass-firmware. On first boot they are copied there from stock
+# Android's system partition, which can then be wiped. Done here so the files
+# are in place before udev loads brcmfmac / hci_uart.
+fw=/sysroot/var/lib/glass-firmware
+if ! [ -s $fw/fw_bcmdhd.bin ] || ! [ -s $fw/bcmdhd.cal ] || ! [ -s $fw/bcm4330.hcd ]; then
+	mkdir -p /android $fw
+	if mount -t ext4 -o ro /dev/mmcblk0p8 /android 2>/dev/null; then
+		if cp /android/vendor/firmware/fw_bcmdhd.bin /android/etc/wifi/bcmdhd.cal \
+			/android/vendor/firmware/bcm4330.hcd $fw/; then
+			log "copied Wi-Fi/BT firmware from the Android system partition"
+		else
+			log "Android system partition has no Wi-Fi/BT firmware"
+		fi
+		umount /android
+	else
+		log "no Wi-Fi/BT firmware in $fw and no Android system partition"
+	fi
+fi
 
 log "switching root to $system/init"
 umount /proc /sys 2>/dev/null
