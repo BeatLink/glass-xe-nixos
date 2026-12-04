@@ -85,6 +85,21 @@
 		};
 	};
 
+	/* Stock routes playback to the earpiece (EP) output and records from
+	 * DMIC1; the headset outputs go to the micro-USB mux (not wired up). */
+	sound {
+		compatible = "ti,abe-twl6040";
+		ti,model = "Glass";
+		ti,mclk-freq = <38400000>;
+		ti,mcpdm = <&mcpdm>;
+		ti,dmic = <&dmic>;
+		ti,twl6040 = <&twl6040>;
+		ti,audio-routing =
+			"Earphone Spk", "EP",
+			"Headset Stereophone", "HSOL",
+			"Headset Stereophone", "HSOR";
+	};
+
 	gpio-keys {
 		compatible = "gpio-keys";
 		pinctrl-names = "default";
@@ -181,6 +196,21 @@
 &omap4_pmx_core {
 	pinctrl-names = "default";
 	pinctrl-0 = <&usb_mux_pins &display_ctrl_pins>;
+
+	twl6040_pins: twl6040-pins {
+		pinctrl-single,pins = <
+			OMAP4_IOPAD(0x120, PIN_OUTPUT | MUX_MODE3)	/* hdq_sio.gpio_127, AUDPWRON */
+			OMAP4_IOPAD(0x1a0, PIN_INPUT | MUX_MODE0)	/* sys_nirq2.sys_nirq2 */
+		>;
+	};
+
+	/* Only DMIC1; abe_dmic_din2 is a GPIO on this board. */
+	dmic_pins: dmic-pins {
+		pinctrl-single,pins = <
+			OMAP4_IOPAD(0x110, PIN_OUTPUT | MUX_MODE0)	/* abe_dmic_clk1 */
+			OMAP4_IOPAD(0x112, PIN_INPUT | MUX_MODE0)	/* abe_dmic_din1 */
+		>;
+	};
 
 	usb_mux_pins: usb-mux-pins {
 		pinctrl-single,pins = <
@@ -342,6 +372,12 @@
 			OMAP4_IOPAD(0x046, PIN_INPUT_PULLUP | MUX_MODE3)	/* sim_cd.gpio_wk3 */
 		>;
 	};
+
+	glasshub_pins: glasshub-pins {
+		pinctrl-single,pins = <
+			OMAP4_IOPAD(0x042, PIN_INPUT_PULLUP | MUX_MODE3)	/* sim_clk.gpio_wk1 */
+		>;
+	};
 };
 
 /*
@@ -442,6 +478,26 @@
 		/* IRQ# = 7 */
 		interrupts = <GIC_SPI 7 IRQ_TYPE_LEVEL_HIGH>; /* IRQ_SYS_1N cascaded to gic */
 		system-power-controller;
+
+		/* Power button on the inside of the battery housing (nix/extra-drivers) */
+		pwrbutton {
+			compatible = "ti,twl6030-pwrbutton";
+			interrupts = <0>;	/* PWRON */
+		};
+	};
+
+	/* Audio codec; its earpiece output drives the bone-conduction speaker. */
+	twl6040: twl@4b {
+		compatible = "ti,twl6040";
+		#clock-cells = <0>;
+		reg = <0x4b>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&twl6040_pins>;
+		interrupts = <GIC_SPI 119 IRQ_TYPE_LEVEL_HIGH>;	/* IRQ_SYS_2N */
+		ti,audpwron-gpio = <&gpio4 31 GPIO_ACTIVE_HIGH>;	/* gpio_127 */
+		vio-supply = <&v1v8>;
+		v2v1-supply = <&v2v1>;
+		enable-active-high;
 	};
 
 	fuel-gauge@55 {
@@ -488,10 +544,24 @@
 	pinctrl-0 = <&i2c4_pins>;
 	clock-frequency = <400000>;
 
-	/*
-	 * Not described yet: panel-notle-panel@49 (needs a driver),
-	 * ltr506als@3a, glasshub MCU @35 (needs a driver).
-	 */
+	/* The panel @49 is driven by notle-display through
+	 * google,panel-i2c-bus. */
+
+	/* Ambient light + proximity (nix/extra-drivers), polled; its interrupt
+	 * line (gpio_103) is not used. */
+	light-sensor@3a {
+		compatible = "liteon,ltr506";
+		reg = <0x3a>;
+	};
+
+	/* Sensor hub MCU: worn (don/doff) and wink (nix/extra-drivers). */
+	sensor-hub@35 {
+		compatible = "google,glasshub";
+		reg = <0x35>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&glasshub_pins>;
+		interrupts-extended = <&gpio1 1 IRQ_TYPE_EDGE_FALLING>;	/* gpio_wk1 */
+	};
 
 	imu@68 {
 		compatible = "invensense,mpu9150";
@@ -579,6 +649,13 @@
 
 #include "twl6030.dtsi"
 #include "twl6030_omap4.dtsi"
+#include "omap4-mcpdm.dtsi"
+
+&dmic {
+	pinctrl-names = "default";
+	pinctrl-0 = <&dmic_pins>;
+	status = "okay";
+};
 
 &twl_usb_comparator {
 	usb-supply = <&vusb>;

@@ -1,0 +1,22 @@
+--- a/drivers/tty/serial/8250/8250_omap.c
++++ b/drivers/tty/serial/8250/8250_omap.c
+@@ -531,8 +531,17 @@
+ 
+ 	omap_8250_set_termios_atomic(port, termios, old, baud);
+ 
+-	/* calculate wakeup latency constraint */
+-	priv->calc_latency = USEC_PER_SEC * 64 * 8 / baud;
++	/*
++	 * Wakeup latency constraint: the time the 64-byte RX FIFO takes to
++	 * fill. With hardware flow control the UART deasserts RTS before the
++	 * FIFO overruns, so the sender waits and no constraint is needed. On
++	 * Glass the 3 Mbaud Bluetooth UART otherwise holds the CPUs at 170 us
++	 * and out of every C-state but C1.
++	 */
++	if (termios->c_cflag & CRTSCTS)
++		priv->calc_latency = PM_QOS_CPU_LATENCY_DEFAULT_VALUE;
++	else
++		priv->calc_latency = USEC_PER_SEC * 64 * 8 / baud;
+ 	priv->latency = priv->calc_latency;
+ 
+ 	schedule_work(&priv->qos_work);

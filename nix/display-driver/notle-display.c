@@ -89,7 +89,7 @@ static const struct drm_display_mode notle_mode = {
 static const unsigned int led_max_on[3] = { 1975, LED_TICKS, 1244 };
 
 #define NOTLE_MAX_BRIGHTNESS	255
-#define NOTLE_DEFAULT_BRIGHTNESS 179	/* 70 %: the LEDs are the main heat source */
+#define NOTLE_DEFAULT_BRIGHTNESS 255	/* full; glass-display auto adjusts it when enabled */
 
 struct notle_display {
 	struct drm_panel panel;

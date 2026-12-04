@@ -14,16 +14,21 @@ Everything is built with Nix, cross-compiled from x86_64 Linux.
 | Boot, 2 CPUs, 1 GiB RAM | `mem=1024M` like stock; the upper GiB aborts on write |
 | USB networking, ssh | USB NCM gadget: the Glass is `172.16.42.1` and hands the host `172.16.42.2` by DHCP |
 | eMMC, persistent journal | Root is a tmpfs; `/nix`, `/var`, `/home`, `/root` are bind mounts from `/data/nixos` |
-| Display | 640x360 through omapdrm and the `notle-display` panel/backlight driver; blanks after 60 s idle |
+| Display | 640x360 through omapdrm and the `notle-display` panel/backlight driver; full brightness, blanks after 60 s idle |
 | Touchpad | Synaptics RMI4, multitouch (3 slots) |
 | GPU | PowerVR SGX540, OpenGL ES 2 via EGL/GBM (Maemo Leste's driver stack, closed user-mode libraries) |
 | Wi-Fi | BCM4330, brcmfmac, wpa_supplicant + systemd-networkd |
-| Bluetooth | BCM4330 on UART2, BlueZ |
+| Bluetooth | BCM4330 on UART2, BlueZ; powered at boot with the Glass's own address (`androidboot.bdaddr`) |
+| Power button | TWL6030 PWRON as `KEY_POWER`: a press shuts down cleanly (`nix/extra-drivers`) |
+| Audio | TWL6040 card `Glass`: bone-conduction speaker (earpiece output, `plughw:0,0`); digital mic on `hw:0,1` (weak, see below) |
+| Head detection | glasshub MCU: the display turns off when the Glass is taken off and on when it is put on (`glass-display worn`) |
+| Light/proximity sensor | LTR-506 as IIO device `ltr506`; automatic brightness is opt-in: `glass-display auto on` |
 | Battery gauge | bq27520 (`/sys/class/power_supply/bq27520-0`: capacity, status, voltage) |
 | IMU | MPU9150 accelerometer/gyro as IIO device `mpu9150` |
 | Reboot targets | `systemctl reboot` → boot partition (Android); `--reboot-argument=recovery` → recovery; `--reboot-argument=bootloader` → fastboot |
 
-Not yet: camera, audio, the light/proximity sensor, the glasshub MCU (head gestures, wink), suspend. Known issue: killing a
+Not yet: camera, wink input (the glasshub reports it; off by default), suspend. Known issue: the microphone records
+only about 9 dB above its noise floor (speech near -54 dBFS); stock ran it through the ABE DSP, which mainline lacks. Also: killing a
 GL client mid-frame and starting another at once has hung the Glass once (the hardware watchdog reset it).
 
 Tested on one XE-C (board revision V1.5 PROTO, stock XE24). Other revisions may differ in GPIOs.
@@ -37,9 +42,10 @@ Tested on one XE-C (board revision V1.5 PROTO, stock XE24). Other revisions may 
 | `nix/initramfs/` | Stage 1, built into the kernel: boots NixOS from `/data/nixos`, or a USB rescue shell |
 | `nix/bootimg/` | Android boot image (v0) packer with the stock XE24 load addresses |
 | `nix/display-driver/` | `notle-display`: drm_panel + backlight for the iCE40 FPGA / LCoS display |
+| `nix/extra-drivers/` | Out-of-tree modules: TWL6030 power button, LTR-506 light/proximity sensor |
 | `nix/sgx-driver/` | `pvrsrvkm` for the SGX540, built out of tree from Maemo Leste's Droid 4 kernel |
 | `nix/sgx-userspace/` | SGX DDK 1.17 user-mode libraries and Maemo Leste's Mesa fork |
-| `nix/nixos/` | The NixOS configuration (`display.nix`, `gpu.nix`, `wifi.nix`) |
+| `nix/nixos/` | The NixOS configuration (`display.nix`, `gpu.nix`, `wifi.nix`, `audio.nix`, `power.nix`) |
 | `keys/` | Your ssh public keys (see `keys/README.md`) |
 | `scripts/repartition.py` | Optional: merge system + cache into userdata, or undo it ([docs/repartition.md](docs/repartition.md)) |
 | `scripts/try-boot.sh` | RAM-boot an image from stock Android and report how far it got |
@@ -128,6 +134,13 @@ Things that differ from what a mainline OMAP4 board expects:
 - The Wi-Fi supply must be declared at 2.0 V: the BCM4330's SDIO OCR has no 1.8 V window.
 - The SGX driver needs `CONFIG_PREEMPT` and an export of `__vmalloc_node_range_noprof`.
 - The reboot target ("bootloader", "recovery") goes in SAR RAM at `0x4a326a0c`, as in the stock kernel.
+- The power button is TWL6030 interrupt 0 (PWRON); mainline's `twl4030-pwrbutton` only covers the TWL4030.
+- The LTR-506's first revision (part ID 0x90) needs the proximity side running for the light sensor, and
+  its light reading comes from the raw clear channel, as in the stock driver.
+- systemd-backlight is masked for the display so every boot starts at full brightness.
+- The 8250 OMAP UART driver holds a CPU wakeup-latency limit sized to its RX FIFO; at the Bluetooth UART's
+  3 Mbaud that is 170 µs, which kept the CPUs out of every idle state but C1. A patch drops the limit on ports
+  with hardware flow control, where RTS stops the sender before the FIFO overruns.
 
 ## Updating
 

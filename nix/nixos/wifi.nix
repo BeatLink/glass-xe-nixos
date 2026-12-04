@@ -58,6 +58,31 @@ in
 
   hardware.bluetooth = {
     enable = true;
-    powerOnBoot = false;
+    powerOnBoot = true;
+  };
+
+  # The BCM4330 comes up with Broadcom's default address (43:30:B1:00:1F:AC);
+  # the bootloader passes the Glass's own as androidboot.bdaddr. Set it while
+  # the controller is still off, before bluetoothd powers it on.
+  systemd.services.glass-bt-address = {
+    description = "Set the Glass Bluetooth address from androidboot.bdaddr";
+    wantedBy = [ "bluetooth.target" ];
+    before = [ "bluetooth.service" ];
+    after = [ "sys-subsystem-bluetooth-devices-hci0.device" ];
+    wants = [ "sys-subsystem-bluetooth-devices-hci0.device" ];
+    path = [ pkgs.bluez ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      addr=$(sed -n 's/.*androidboot\.bdaddr=\([0-9A-Fa-f:]\{17\}\).*/\1/p' /proc/cmdline)
+      if [ -z "$addr" ]; then
+        echo "no androidboot.bdaddr on the command line; keeping the default address"
+        exit 0
+      fi
+      btmgmt --index 0 power off
+      btmgmt --index 0 public-addr "$addr"
+    '';
   };
 }

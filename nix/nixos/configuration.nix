@@ -7,7 +7,13 @@
 #
 # No Nix daemon on the device: systems are built on the host and copied over
 # (scripts/deploy.sh).
-{ config, lib, pkgs, modulesPath, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  modulesPath,
+  ...
+}:
 
 {
   imports = [
@@ -15,6 +21,8 @@
     ./display.nix
     ./gpu.nix
     ./wifi.nix
+    ./audio.nix
+    ./power.nix
   ];
 
   # --- Platform ---
@@ -58,17 +66,36 @@
     "/" = {
       device = "none";
       fsType = "tmpfs";
-      options = [ "mode=0755" "size=64m" ];
+      options = [
+        "mode=0755"
+        "size=64m"
+      ];
     };
     "/data" = {
       device = "/dev/mmcblk0p10";
       fsType = "ext4";
       options = [ "noatime" ];
     };
-    "/nix" = { device = "/data/nixos/nix"; fsType = "none"; options = [ "bind" ]; };
-    "/var" = { device = "/data/nixos/var"; fsType = "none"; options = [ "bind" ]; };
-    "/home" = { device = "/data/nixos/home"; fsType = "none"; options = [ "bind" ]; };
-    "/root" = { device = "/data/nixos/root"; fsType = "none"; options = [ "bind" ]; };
+    "/nix" = {
+      device = "/data/nixos/nix";
+      fsType = "none";
+      options = [ "bind" ];
+    };
+    "/var" = {
+      device = "/data/nixos/var";
+      fsType = "none";
+      options = [ "bind" ];
+    };
+    "/home" = {
+      device = "/data/nixos/home";
+      fsType = "none";
+      options = [ "bind" ];
+    };
+    "/root" = {
+      device = "/data/nixos/root";
+      fsType = "none";
+      options = [ "bind" ];
+    };
   };
 
   # Stock Android's system (p8) and cache (p9) partitions, once reformatted
@@ -77,7 +104,10 @@
   fileSystems."/srv" = {
     device = "/dev/disk/by-label/glass-extra";
     fsType = "ext4";
-    options = [ "noatime" "nofail" ];
+    options = [
+      "noatime"
+      "nofail"
+    ];
   };
   swapDevices = [
     {
@@ -143,7 +173,10 @@
     wantedBy = [ "sysinit.target" ];
     after = [ "sys-kernel-config.mount" ];
     requires = [ "sys-kernel-config.mount" ];
-    before = [ "network-pre.target" "serial-getty@ttyGS0.service" ];
+    before = [
+      "network-pre.target"
+      "serial-getty@ttyGS0.service"
+    ];
     unitConfig.DefaultDependencies = false;
     serviceConfig = {
       Type = "oneshot";
@@ -181,6 +214,16 @@
   #   systemctl reboot --reboot-argument=recovery -> this NixOS (recovery)
   #   systemctl reboot --reboot-argument=bootloader -> fastboot
   # A crash or watchdog reset also boots the boot partition.
+
+  # TWL6030 power button and LTR-506 light/proximity sensor (nix/extra-drivers).
+  boot.extraModulePackages = [
+    (config.boot.kernelPackages.callPackage ../extra-drivers { })
+  ];
+
+  # The power button is on the inside of the battery housing, awkward to reach
+  # while wearing the Glass: a press shuts down cleanly (the touchpad wakes the
+  # display). Holding it for several seconds is the PMIC's hard power-off.
+  services.logind.settings.Login.HandlePowerKey = "poweroff";
 
   # /var is on /data, so keep the journal across boots.
   services.journald.storage = "persistent";
@@ -224,7 +267,10 @@
     };
     # Host keys persist on /var (bind of /data/nixos/var).
     hostKeys = [
-      { path = "/var/lib/ssh/ssh_host_ed25519_key"; type = "ed25519"; }
+      {
+        path = "/var/lib/ssh/ssh_host_ed25519_key";
+        type = "ed25519";
+      }
     ];
   };
   # Every keys/*.pub in the checkout (git add it; flakes only see tracked files).

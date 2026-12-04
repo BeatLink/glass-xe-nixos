@@ -38,6 +38,8 @@ let
       ./glass-reboot-reason.patch
       # For the out-of-tree PowerVR SGX driver (nix/sgx-driver).
       ./glass-export-vmalloc-node-range.patch
+      # Bluetooth UART: no CPU latency limit with hardware flow control.
+      ./glass-8250-omap-flow-control-qos.patch
     ];
     postPatch = ''
       cat >> init/Kconfig <<'EOF'
@@ -61,7 +63,12 @@ let
     name = "linux-${base.version}-glass-config";
     inherit src;
     depsBuildBuild = [ buildPackages.stdenv.cc ];
-    nativeBuildInputs = with buildPackages; [ bison flex perl bc ];
+    nativeBuildInputs = with buildPackages; [
+      bison
+      flex
+      perl
+      bc
+    ];
     dontConfigure = true;
     buildPhase = ''
       make ${lib.escapeShellArgs makeFlags} omap2plus_defconfig
@@ -97,7 +104,9 @@ let
   };
 in
 kernel.overrideAttrs (old: {
-  passthru = (old.passthru or { }) // { inherit configfile initramfs; };
+  passthru = (old.passthru or { }) // {
+    inherit configfile initramfs;
+  };
   postInstall = (old.postInstall or "") + ''
     dtb=$(find $out/dtbs -name omap4-glass-notle.dtb)
     cat $out/zImage $dtb > $out/zImage-dtb

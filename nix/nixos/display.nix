@@ -31,9 +31,29 @@ in
     "consoleblank=0"
   ];
 
-  # Blank after a minute without touchpad input; a touch brings it back.
+  # Automatic brightness from the LTR-506 light sensor, only once enabled with
+  # `glass-display auto on` (the flag lives in /var/lib/glass-display).
+  # Brightness is full otherwise.
+  #
+  # systemd-backlight would restore the last session's level over the driver's
+  # full-brightness default, so it is masked for the display.
+  systemd.services."systemd-backlight@backlight:notle-display".enable = false;
+  systemd.services.glass-display-auto = {
+    description = "Glass display brightness from the light sensor";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "systemd-modules-load.service" ];
+    unitConfig.ConditionPathExists = "/var/lib/glass-display/auto-brightness";
+    serviceConfig = {
+      ExecStart = "${glass-display}/bin/glass-display auto-loop";
+      Restart = "on-failure";
+      RestartSec = 5;
+    };
+  };
+
+  # Blank after a minute without touchpad input or when the Glass is taken
+  # off; a touch or putting it on brings it back.
   systemd.services.glass-display-idle = {
-    description = "Blank the Glass display when the touchpad is idle";
+    description = "Blank the Glass display when idle or not worn";
     wantedBy = [ "multi-user.target" ];
     after = [ "systemd-modules-load.service" ];
     serviceConfig = {
