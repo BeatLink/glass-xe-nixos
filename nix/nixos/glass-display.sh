@@ -2,7 +2,7 @@
 # Glass display controls on top of the notle-display kernel module.
 #
 #   glass-display brightness [0-255]  show or set the LED brightness (255 = stock max)
-#   glass-display blank|unblank       LEDs off / back on (the panel stays powered)
+#   glass-display blank|unblank       display off (scanout, panel, LEDs) / back on
 #   glass-display idle [seconds]      blank after that long without touchpad input
 #   glass-display pattern [0-7]       FPGA test pattern (0 = video, 3 = colour bars)
 set -euo pipefail
@@ -19,38 +19,48 @@ wait_for() {
 	exit 1
 }
 
-# bl_power: 0 on, 4 powerdown (FB_BLANK_POWERDOWN)
-blank() { echo 4 > $bl/bl_power; }
-unblank() { echo 0 > $bl/bl_power; }
-
-# Touchpad interrupts so far (the rmi4_i2c line, summed over CPUs).
-touch_irqs() {
-	awk '/rmi4_i2c/ { n = 0; for (i = 2; i <= NF && $i ~ /^[0-9]+$/; i++) n += $i; print n }' /proc/interrupts
+# fb0 blank 4 is DPMS off: omapdrm stops scanout and the panel driver powers
+# down the LCoS and the LEDs. Unblank powers it back up; bl_power 0 then
+# relights the LEDs at the current brightness.
+fb=/sys/class/graphics/fb0
+blank() { echo 4 > $fb/blank; }
+unblank() {
+	echo 0 > $fb/blank
+	echo 0 > $bl/bl_power
 }
 
-# Blank after <seconds> without touchpad input; any touch unblanks. The LEDs
-# are the main heat source; stock Glass blanks when idle too.
-idle() {
-	local timeout=${1:-60} last now quiet=0 asleep=0
-	wait_for $bl
-	last=$(touch_irqs)
-	while true; do
-		sleep 0.5
-		now=$(touch_irqs)
-		if [ "$now" != "$last" ]; then
-			last=$now
-			quiet=0
-			if [ $asleep = 1 ]; then
-				unblank
-				asleep=0
-			fi
-		else
-			quiet=$((quiet + 1))
-			if [ $asleep = 0 ] && [ $quiet -ge $((timeout * 2)) ]; then
-				blank
-				asleep=1
-			fi
+# The touchpad's event device (RMI4 bus).
+touchpad() {
+	local d
+	for d in /sys/class/input/event*; do
+		if grep -qs '^rmi4' "$d/device/phys"; then
+			echo "/dev/input/${d##*/}"
+			return 0
 		fi
+	done
+	return 1
+}
+
+# Blank after <seconds> without touchpad input; any touch unblanks. Blocks on
+# reading the event device (evdev reads take whole events, hence bs=64), so an
+# idle Glass gets no wakeups from this loop.
+idle() {
+	local timeout=${1:-60} ev rc
+	wait_for $bl
+	wait_for $fb
+	until ev=$(touchpad); do sleep 1; done
+	while true; do
+		rc=0
+		timeout "$timeout" dd if="$ev" of=/dev/null bs=64 count=1 status=none || rc=$?
+		case $rc in
+		0) ;;
+		124)
+			blank
+			dd if="$ev" of=/dev/null bs=64 count=1 status=none || true
+			unblank
+			;;
+		*) exit 1 ;;
+		esac
 	done
 }
 
