@@ -41,6 +41,7 @@ Tested on one XE-C (board revision V1.5 PROTO, stock XE24). Other revisions may 
 | `nix/sgx-userspace/` | SGX DDK 1.17 user-mode libraries and Maemo Leste's Mesa fork |
 | `nix/nixos/` | The NixOS configuration (`display.nix`, `gpu.nix`, `wifi.nix`) |
 | `keys/` | Your ssh public keys (see `keys/README.md`) |
+| `scripts/repartition.py` | Optional: merge system + cache into userdata, or undo it ([docs/repartition.md](docs/repartition.md)) |
 | `scripts/try-boot.sh` | RAM-boot an image from stock Android and report how far it got |
 | `scripts/deploy.sh` | Copy the NixOS system to `/data/nixos` over adb or ssh |
 
@@ -102,6 +103,8 @@ Once NixOS works from recovery, Android can go. Stage 1 has already copied the W
 4. Optionally reuse the system and cache partitions, which NixOS mounts by label when present:
    `mkfs.ext4 -L glass-extra /dev/mmcblk0p8` (1 GiB at `/srv`) and
    `mkswap -L glass-swap /dev/mmcblk0p9` (768 MiB swap, used after zram).
+   Or, instead, merge both into userdata for one 14.7 GiB `/data`: `scripts/repartition.py`, which
+   rewrites the partition table; read [docs/repartition.md](docs/repartition.md) for the risk first.
 
 Getting in without Android:
 
