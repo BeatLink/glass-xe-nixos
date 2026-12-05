@@ -28,6 +28,21 @@
 		stdout-path = &uart3;
 	};
 
+	battery: battery {
+		compatible = "simple-battery";
+		device-chemistry = "lithium-ion";
+		voltage-max-design-microvolt = <4200000>;
+		voltage-min-design-microvolt = <3300000>;
+		constant-charge-voltage-max-microvolt = <4200000>;
+		/*
+		 * What stock drew from a USB port; about 0.8 C for this cell. The
+		 * bq27520 learns a full charge of about 636 mAh (charge_full); its
+		 * design capacity register reads 3066 mAh, a value configured in
+		 * the gauge's data flash, so charge_full_design is not meaningful.
+		 */
+		constant-charge-current-max-microamp = <500000>;
+	};
+
 	/*
 	 * The XE-C has 2 GiB, but the bootloader's ATAG_MEM replaces this node
 	 * (ARM_ATAG_DTB_COMPAT) and stock runs with mem=1024M; so does this
@@ -576,6 +591,10 @@
 		interrupts-extended = <&gpio1 4 IRQ_TYPE_LEVEL_HIGH>;	/* gpio_wk4 */
 		vdd-supply = <&vaux2>;
 		invensense,level-shifter;
+		/* Stock board-notle.c orientation (mpu9150_notle_data). */
+		mount-matrix =	"0", "1", "0",
+				"0", "0", "1",
+				"1", "0", "0";
 	};
 };
 
@@ -650,6 +669,15 @@
 	power = <50>;
 };
 
+/*
+ * The HDQ/1-wire pad is muxed as gpio_127 (AUDPWRON); the battery gauge is
+ * the bq27520 on I2C. Left enabled, the HDQ controller registers a phantom
+ * bq27000 battery.
+ */
+&hdqw1w {
+	status = "disabled";
+};
+
 &usbhshost {
 	status = "disabled";
 };
@@ -666,6 +694,23 @@
 
 &twl_usb_comparator {
 	usb-supply = <&vusb>;
+};
+
+/*
+ * Battery charging over USB: mainline's twl6030_charger. Stock (board-notle.c)
+ * charged to 4.2 V and drew about 500 mA from USB.
+ */
+&twl {
+	gpadc: gpadc {
+	};
+
+	charger {
+		compatible = "ti,twl6030-charger";
+		interrupts = <2>, <5>;	/* CHRG_CTRL, charger fault */
+		io-channels = <&gpadc 10>;	/* VBUS */
+		io-channel-names = "vusb";
+		monitored-battery = <&battery>;
+	};
 };
 
 /* eMMC, 2.9 V */

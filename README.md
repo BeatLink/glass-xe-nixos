@@ -23,11 +23,11 @@ Everything is built with Nix, cross-compiled from x86_64 Linux.
 | Audio | TWL6040 card `Glass`: bone-conduction speaker (earpiece output, `plughw:0,0`); digital mic on `hw:0,1` (weak, see below) |
 | Head detection | glasshub MCU: the display turns off when the Glass is taken off and on when it is put on (`glass-display worn`) |
 | Light/proximity sensor | LTR-506 as IIO device `ltr506`; automatic brightness is opt-in: `glass-display auto on` |
-| Battery gauge | bq27520 (`/sys/class/power_supply/bq27520-0`: capacity, status, voltage) |
-| IMU | MPU9150 accelerometer/gyro as IIO device `mpu9150` |
+| Battery | bq27520 gauge (`/sys/class/power_supply/bq27520-0`: capacity, status, voltage, current); charging over USB through mainline's `twl6030_charger` (4.2 V, up to 500 mA) |
+| IMU | MPU9150 accelerometer/gyro/compass as IIO device `mpu9150`, with the Glass's mounting matrix |
 | Reboot targets | `systemctl reboot` → boot partition (Android); `--reboot-argument=recovery` → recovery; `--reboot-argument=bootloader` → fastboot |
 
-Not yet: camera (OV5680, driven by firmware on the Ducati M3 core in stock; no `/dev/video`), wink input (the glasshub reports it; off by default), suspend. Known issue: the microphone records
+Not yet: camera (OV5680, driven by firmware on the Ducati M3 core in stock; no `/dev/video`), wink input (the glasshub MCU's own wink detector stays silent without the stock per-user calibration; winks show clearly in its raw eye-sensor reading, `proximity` in sysfs), suspend. Known issue: the microphone records
 only about 9 dB above its noise floor (speech near -54 dBFS); stock ran it through the ABE DSP, which mainline lacks. Also: killing a
 GL client mid-frame and starting another at once has hung the Glass once (the hardware watchdog reset it).
 
