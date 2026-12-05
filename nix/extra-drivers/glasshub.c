@@ -134,9 +134,11 @@ out:
 
 /*
  * The MCU powers up in its bootloader; CMD_BOOT starts the application,
- * and writing REG_RESET from the application drops back to the bootloader
+ * and writing register 0 from the application drops back to the bootloader
  * (which NAKs that write, so its result is ignored). The version commands
- * only answer in the bootloader.
+ * only answer in the bootloader, which a reset from the application takes
+ * longer than 50 ms to reach, so they are retried for about a second: a warm
+ * reboot or a driver rebind finds the application still running.
  */
 static int glasshub_start(struct glasshub *hub)
 {
@@ -148,8 +150,13 @@ static int glasshub_start(struct glasshub *hub)
 	glasshub_cmd(hub, REG_STATUS, NULL, 0);
 	msleep(50);
 
-	ret = glasshub_cmd(hub, CMD_BOOTLOADER_VERSION, &boot, 1);
-	ret = ret ?: glasshub_cmd(hub, CMD_APP_VERSION, ver, 2);
+	for (try = 0; try < 20; try++) {
+		ret = glasshub_cmd(hub, CMD_BOOTLOADER_VERSION, &boot, 1);
+		ret = ret ?: glasshub_cmd(hub, CMD_APP_VERSION, ver, 2);
+		if (!ret)
+			break;
+		msleep(50);
+	}
 	if (ret)
 		return dev_err_probe(dev, ret, "no answer from the MCU\n");
 	if ((ver[0] << 8 | ver[1]) < MIN_APP_VERSION)
