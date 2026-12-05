@@ -20,6 +20,7 @@
   imports = [
     "${modulesPath}/profiles/minimal.nix"
     ./network.nix
+    ./showcase.nix
   ];
 
   # --- Boot: stage 1 is built into the kernel (glass.initramfs) ---

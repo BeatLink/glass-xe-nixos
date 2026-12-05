@@ -25,6 +25,7 @@ Everything is built with Nix, cross-compiled from x86_64 Linux.
 | Light/proximity sensor | LTR-506 as IIO device `ltr506`; automatic brightness is opt-in: `glass-display auto on` |
 | Battery | bq27520 gauge (`/sys/class/power_supply/bq27520-0`: capacity, status, voltage, current); charging over USB through mainline's `twl6030_charger` (4.2 V, up to 500 mA) |
 | IMU | MPU9150 accelerometer/gyro/compass as IIO device `mpu9150`, with the Glass's mounting matrix |
+| Showcase app | The display boots into `glass-showcase`: one card per feature, each showing it live and testing it (swipe forward/back between cards, tap for a card's actions, swipe down to go back or, on the home card, to turn the display off) |
 | Reboot targets | `systemctl reboot` → boot partition (Android); `--reboot-argument=recovery` → recovery; `--reboot-argument=bootloader` → fastboot |
 
 Not yet: camera (OV5680, driven by firmware on the Ducati M3 core in stock; no `/dev/video`), wink input (the glasshub MCU's own wink detector stays silent without the stock per-user calibration; winks show clearly in its raw eye-sensor reading, `proximity` in sysfs), suspend. Known issue: the microphone records
@@ -42,6 +43,7 @@ Tested on one XE-C (board revision V1.5 PROTO, stock XE24). Other revisions may 
 | `nix/initramfs/` | Stage 1, built into the kernel: boots NixOS from `/data/nixos`, or a USB rescue shell |
 | `nix/bootimg/` | Android boot image (v0) packer with the stock XE24 load addresses |
 | `nix/display-driver/` | `notle-display`: drm_panel + backlight for the iCE40 FPGA / LCoS display |
+| `nix/showcase/` | `glass-showcase`, the card-based hardware tour on the display (C, LVGL on the framebuffer) |
 | `nix/extra-drivers/` | Out-of-tree modules: TWL6030 power button, LTR-506 light/proximity sensor |
 | `nix/sgx-driver/` | `pvrsrvkm` for the SGX540, built out of tree from Maemo Leste's Droid 4 kernel |
 | `nix/sgx-userspace/` | SGX DDK 1.17 user-mode libraries and Maemo Leste's Mesa fork |

@@ -37,6 +37,7 @@
         inherit kernel initramfs;
         kernel-config = kernel.configfile;
         system = glass.config.system.build.toplevel;
+        showcase = glass.pkgs.callPackage ./nix/showcase { };
         sgx-driver = glass.config.boot.kernelPackages.callPackage ./nix/sgx-driver { };
         mesa-sgx = glass.pkgs.callPackage ./nix/sgx-userspace/mesa.nix { };
         sgx-ddk-um = glass.pkgs.callPackage ./nix/sgx-userspace/ddk-um.nix {
