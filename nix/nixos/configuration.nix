@@ -75,20 +75,27 @@
 
   # Stock Android's system (p8) and cache (p9) partitions, once reformatted
   # for NixOS (README, "Running without Android"). Skipped while the labels
-  # are absent, so a Glass that keeps Android is unaffected.
+  # are absent, so a Glass that keeps Android, or has them merged into
+  # userdata (scripts/repartition.py), is unaffected. eMMC partitions are
+  # there from the first moment of boot, so a short device timeout: the
+  # default 90 s held boot at swap.target on a merged Glass.
   fileSystems."/srv" = {
     device = "/dev/disk/by-label/glass-extra";
     fsType = "ext4";
     options = [
       "noatime"
       "nofail"
+      "x-systemd.device-timeout=5s"
     ];
   };
   swapDevices = [
     {
       device = "/dev/disk/by-label/glass-swap";
       priority = 1;
-      options = [ "nofail" ];
+      options = [
+        "nofail"
+        "x-systemd.device-timeout=5s"
+      ];
     }
   ];
 
