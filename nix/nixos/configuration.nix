@@ -1,4 +1,5 @@
-# Stripped-down NixOS for Google Glass Explorer Edition.
+# The standalone image: a stripped-down NixOS for Google Glass Explorer
+# Edition on top of the hardware layer (nix/hardware, nixosModules.default).
 #
 # Boot chain: stock bootloader -> boot.img (mainline zImage+DTB, our busybox
 # stage 1 from nix/initramfs) -> switch_root into this system's stage 2.
@@ -18,18 +19,10 @@
 {
   imports = [
     "${modulesPath}/profiles/minimal.nix"
-    ./display.nix
-    ./gpu.nix
-    ./wifi.nix
-    ./audio.nix
-    ./power.nix
+    ./network.nix
   ];
 
-  # --- Platform ---
-  nixpkgs.buildPlatform = "x86_64-linux";
-  nixpkgs.hostPlatform = lib.systems.examples.armv7l-hf-multiplatform;
-
-  boot.kernelPackages = pkgs.linuxPackagesFor (pkgs.callPackage ../kernel { });
+  # --- Boot: stage 1 is built into the kernel (glass.initramfs) ---
   boot.initrd.enable = false;
   boot.loader.grub.enable = false;
   boot.loader.generic-extlinux-compatible.enable = false;
@@ -37,29 +30,11 @@
   boot.loader.initScript.enable = false;
 
   boot.kernelParams = [
-    "console=ttyS2,115200n8"
     "printk.devkmsg=on"
-    "clk_ignore_unused"
-    "regulator_ignore_unused"
-    "pd_ignore_unused"
-    # Like stock: only the lower GiB (see the memory node in the DTS).
-    "mem=1024M"
-    # Writing PHY_PD to CONTROL_DEV_CONF this early freezes the Glass so hard
-    # that not even the watchdog resets it (found by boot-trace bisection).
-    # The USB PHY driver powers the PHY up and down itself later.
-    "initcall_blacklist=__omap4430_phy_power_down"
-    # Without serial, a hang must end in a warm reset (RAM, and so the ramoops
-    # log, survives; a long power-button press does not). The watchdog starts at
-    # boot; stage 1's rescue shell or systemd keeps it fed.
-    "omap_wdt.early_enable=1"
-    "omap_wdt.timer_margin=60"
+    # An oops reboots instead of leaving a half-working system.
     "oops=panic"
     "panic=10"
   ];
-  systemd.settings.Manager = {
-    RuntimeWatchdogSec = "30s";
-    RebootWatchdogSec = "60s";
-  };
 
   # --- Filesystems (mounted by stage 1; listed so systemd knows about them) ---
   fileSystems = {
@@ -214,11 +189,6 @@
   #   systemctl reboot --reboot-argument=recovery -> this NixOS (recovery)
   #   systemctl reboot --reboot-argument=bootloader -> fastboot
   # A crash or watchdog reset also boots the boot partition.
-
-  # TWL6030 power button and LTR-506 light/proximity sensor (nix/extra-drivers).
-  boot.extraModulePackages = [
-    (config.boot.kernelPackages.callPackage ../extra-drivers { })
-  ];
 
   # The power button is on the inside of the battery housing, awkward to reach
   # while wearing the Glass: a press shuts down cleanly (the touchpad wakes the

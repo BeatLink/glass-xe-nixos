@@ -9,9 +9,12 @@
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
 
-      # Cross-compiled from x86_64: there is no armv7l binary cache.
+      # The standalone image: the hardware layer plus nix/nixos.
       glass = nixpkgs.lib.nixosSystem {
-        modules = [ ./nix/nixos/configuration.nix ];
+        modules = [
+          self.nixosModules.default
+          ./nix/nixos/configuration.nix
+        ];
       };
       kernel = glass.config.boot.kernelPackages.kernel;
       initramfs = kernel.initramfs;
@@ -24,6 +27,10 @@
         );
     in
     {
+      # Hardware support for any NixOS system on the Glass: kernel, device
+      # tree, drivers, firmware links, display/GPU/audio/power services.
+      nixosModules.default = ./nix/hardware;
+
       nixosConfigurations.glass = glass;
 
       packages.${system} = {

@@ -45,11 +45,37 @@ Tested on one XE-C (board revision V1.5 PROTO, stock XE24). Other revisions may 
 | `nix/extra-drivers/` | Out-of-tree modules: TWL6030 power button, LTR-506 light/proximity sensor |
 | `nix/sgx-driver/` | `pvrsrvkm` for the SGX540, built out of tree from Maemo Leste's Droid 4 kernel |
 | `nix/sgx-userspace/` | SGX DDK 1.17 user-mode libraries and Maemo Leste's Mesa fork |
-| `nix/nixos/` | The NixOS configuration (`display.nix`, `gpu.nix`, `wifi.nix`, `audio.nix`, `power.nix`) |
+| `nix/hardware/` | Hardware layer, exported as `nixosModules.default`: kernel, drivers, firmware links, display/GPU/audio/power services |
+| `nix/nixos/` | The standalone image on top of it: tmpfs root from `/data/nixos`, USB gadget, ssh, Wi-Fi client |
 | `keys/` | Your ssh public keys (see `keys/README.md`) |
 | `scripts/repartition.py` | Optional: merge system + cache into userdata, or undo it ([docs/repartition.md](docs/repartition.md)) |
 | `scripts/try-boot.sh` | RAM-boot an image from stock Android and report how far it got |
 | `scripts/deploy.sh` | Copy the NixOS system to `/data/nixos` over adb or ssh |
+
+### Using the hardware layer in your own NixOS
+
+The repository has two layers. `nixosModules.default` (`nix/hardware/`) makes the Glass work under any NixOS
+system: the kernel with its device tree and patches, the out-of-tree drivers, the BCM4330 firmware links and
+the display, GPU, audio and power services. `nixosConfigurations.glass` adds the standalone image described
+below: a tmpfs root assembled from `/data/nixos` by the busybox stage 1, the USB gadget, ssh and a
+wpa_supplicant Wi-Fi client. A different system (its own storage, boot chain or network setup) imports only
+the module:
+
+```nix
+{
+  inputs.glass.url = "github:BeatLink/glass-xe-nixos";
+  outputs = { nixpkgs, glass, ... }: {
+    nixosConfigurations.mine = nixpkgs.lib.nixosSystem {
+      modules = [ glass.nixosModules.default ./configuration.nix ];
+    };
+  };
+}
+```
+
+Two options connect it to the system around it: `glass.firmwareDir` (where the Broadcom files from the stock
+system partition live; default `/var/lib/glass-firmware`, which the standalone stage 1 fills) and
+`glass.initramfs` (the stage 1 built into the kernel; default the standalone one). The stock bootloader
+cannot load a separate ramdisk, so a system with its own stage 1 sets `glass.initramfs`.
 
 ## Before you start
 

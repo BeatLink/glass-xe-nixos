@@ -1,13 +1,15 @@
 # BCM4330 combo chip: Wi-Fi (brcmfmac on MMC5) and Bluetooth (hci_uart BCM on
-# UART2). Firmware, NVRAM and Bluetooth patch RAM are the Glass's own: stage 1
-# copies them from the stock Android system partition to
-# /var/lib/glass-firmware on first boot. No Broadcom file is committed here. linux-firmware's
+# UART2). Firmware, NVRAM and Bluetooth patch RAM are the Glass's own, copied
+# from the stock Android system partition into glass.firmwareDir (the
+# standalone image's stage 1 does that on first boot). No Broadcom file is
+# committed here. How Wi-Fi and Bluetooth are used (wpa_supplicant or
+# NetworkManager, Bluetooth on at boot) is left to the system. linux-firmware's
 # brcmfmac4330-sdio.bin (5.90.195.114) never starts on this chip (F2 timeout);
 # stock's fw_bcmdhd.bin (5.90.195.122) does.
-{ pkgs, ... }:
+{ config, pkgs, ... }:
 
 let
-  fw = "/var/lib/glass-firmware";
+  fw = config.glass.firmwareDir;
 
   firmware = pkgs.runCommand "glass-bcm4330-firmware" { } ''
     mkdir -p $out/lib/firmware/brcm
@@ -24,42 +26,6 @@ in
   # The NVRAM/patch RAM are symlinks out of the store; compression would
   # follow them at build time, where they do not exist.
   hardware.firmwareCompression = "none";
-
-  # wpa_supplicant + networkd DHCP. Networks are added by hand to
-  # /etc/wpa_supplicant/imperative.conf (README), which lives in /var because
-  # the root filesystem is tmpfs.
-  networking.wireless = {
-    enable = true;
-    interfaces = [ "wlan0" ];
-    userControlled.enable = true;
-    allowAuxiliaryImperativeNetworks = true;
-    # brcmfmac cannot create the P2P device wpa_supplicant asks for.
-    extraConfig = "p2p_disabled=1";
-  };
-  environment.etc."wpa_supplicant/imperative.conf".source = "/var/lib/wpa_supplicant/imperative.conf";
-  # The service's sandbox only sees /etc and /nix/store; let it reach the target.
-  systemd.services.wpa_supplicant-wlan0.serviceConfig.BindPaths = [ "/var/lib/wpa_supplicant" ];
-  systemd.tmpfiles.rules = [
-    "d /var/lib/wpa_supplicant 0750 wpa_supplicant wpa_supplicant -"
-    "f /var/lib/wpa_supplicant/imperative.conf 0660 wpa_supplicant wpa_supplicant -"
-  ];
-
-  systemd.network.networks."20-wlan0" = {
-    matchConfig.Name = "wlan0";
-    networkConfig.DHCP = "ipv4";
-    # USB networking to the host stays the way in; Wi-Fi only adds a route.
-    dhcpV4Config.RouteMetric = 600;
-  };
-
-  environment.systemPackages = with pkgs; [
-    iw
-    bluez
-  ];
-
-  hardware.bluetooth = {
-    enable = true;
-    powerOnBoot = true;
-  };
 
   # The BCM4330 comes up with Broadcom's default address (43:30:B1:00:1F:AC);
   # the bootloader passes the Glass's own as androidboot.bdaddr. Set it while
