@@ -443,6 +443,8 @@
 	 * LCoS display: the iCE40 FPGA (LCoS controller and LED driver) on SPI,
 	 * the panel's own registers at 0x49 on i2c4. The bootloader loads the
 	 * FPGA bitstream. Driver: nix/display-driver/notle-display.c (module).
+	 * Not mainline's ice40-spi: that FPGA manager resets the FPGA at probe,
+	 * wiping the configuration the bootloader loaded.
 	 */
 	display@0 {
 		compatible = "google,notle-display";
@@ -545,7 +547,12 @@
 	clock-frequency = <400000>;
 
 	/* The panel @49 is driven by notle-display through
-	 * google,panel-i2c-bus. */
+	 * google,panel-i2c-bus.
+	 *
+	 * Never scan this bus (i2cdetect on bus 3 under mainline, 4 under
+	 * stock): probing other addresses wedges the glasshub MCU @35, which
+	 * then holds the bus through warm resets, and a scan under stock hung
+	 * the Glass. Read only the known addresses (0x35, 0x49, 0x68). */
 
 	/* Ambient light + proximity (nix/extra-drivers), polled; its interrupt
 	 * line (gpio_103) is not used. */

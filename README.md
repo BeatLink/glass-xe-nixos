@@ -27,7 +27,7 @@ Everything is built with Nix, cross-compiled from x86_64 Linux.
 | IMU | MPU9150 accelerometer/gyro as IIO device `mpu9150` |
 | Reboot targets | `systemctl reboot` → boot partition (Android); `--reboot-argument=recovery` → recovery; `--reboot-argument=bootloader` → fastboot |
 
-Not yet: camera, wink input (the glasshub reports it; off by default), suspend. Known issue: the microphone records
+Not yet: camera (OV5680, driven by firmware on the Ducati M3 core in stock; no `/dev/video`), wink input (the glasshub reports it; off by default), suspend. Known issue: the microphone records
 only about 9 dB above its noise floor (speech near -54 dBFS); stock ran it through the ABE DSP, which mainline lacks. Also: killing a
 GL client mid-frame and starting another at once has hung the Glass once (the hardware watchdog reset it).
 
@@ -141,6 +141,13 @@ Things that differ from what a mainline OMAP4 board expects:
 - The 8250 OMAP UART driver holds a CPU wakeup-latency limit sized to its RX FIFO; at the Bluetooth UART's
   3 Mbaud that is 170 µs, which kept the CPUs out of every idle state but C1. A patch drops the limit on ports
   with hardware flow control, where RTS stops the sender before the FIFO overruns.
+- Never scan I2C bus 3 (i2c4 in the device tree): probing unknown addresses wedges the glasshub MCU, which
+  then holds the bus across warm resets, and a scan under stock hung the Glass. Read only known addresses.
+- The display FPGA is configured by the bootloader; mainline's `ice40-spi` FPGA manager would reset it at probe.
+- TWL6030 differences from stock not yet aligned: CLK32KG is off (stock on), VMMC (3.0 V) and VDAC are on
+  (stock off). None of them affect anything that works today.
+- Harmless boot messages: `ti-sysc 48091fe0... fck` missing, `twl6030_uv_to_vsel OUT OF RANGE 1375000`, and
+  hardware breakpoints unavailable (secure device).
 
 ## Updating
 
@@ -168,7 +175,10 @@ It fastboot-boots the image and waits for one of:
   gets 172.16.42.2 by DHCP) or `screen /dev/ttyACM0`;
 - a warm reset: the Glass comes back in fastboot (the "reboot bootloader" reason survives a warm
   reset), the script runs `fastboot reboot`, and in Android reads the boot trace words and
-  `/proc/last_kmsg`;
+  `/proc/last_kmsg`. That holds for the PRM software reset the script uses. After a WDT2
+  (watchdog) reset with the "bootloader" reason set, the bootloader hangs instead (LED solid, no
+  fastboot on USB) until a cold reset, so leave the reason unset for tests that may end in a
+  watchdog reset;
 - nothing: a hang. Hold the power button to reset; that is a cold reset and loses the RAM trace.
 
 ### Boot trace (`nix/kernel/glass-*.patch`)
@@ -197,9 +207,12 @@ The decompressor arms WDT2 for 30 s and every kernel stage re-arms it, and the d
 ti-sysc from resetting the WDT2 module at init. So a hang after `paging_init` should also end in
 a warm reset, with the breadcrumb pointing at the stage or initcall that hung.
 
-Once ramoops has probed, mainline's log survives a warm reset too: its console zone at
-`0xa0000000` uses the same `DBGC` header and ECC as the stock `ram_console`, so stock Android
-shows it as `/proc/last_kmsg`.
+Mainline's ramoops console zone at `0xa0000000` uses the same `DBGC` header and ECC as the stock
+`ram_console`, so stock Android can show it as `/proc/last_kmsg`. Mainline itself usually loses it:
+the bootloader rewrites the header at `0xa0000000` on a warm boot, so the next kernel reports
+`ramoops: error in header` and discards the log. NixOS's console log level of 4 also keeps most
+messages out of it (`echo 8 > /proc/sys/kernel/printk` before a test). After a boot that did keep
+a log, systemd-pstore moves it from `/sys/fs/pstore` to `/var/lib/systemd/pstore`.
 
 ## USB mux
 
