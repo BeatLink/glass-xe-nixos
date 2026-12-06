@@ -10,6 +10,7 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/pm_wakeirq.h>
 
 #define STS_HW_CONDITIONS	0x21
 #define STS_PWRON		BIT(0)	/* 0 while the button is held */
@@ -56,8 +57,10 @@ static int twl6030_pwrbutton_probe(struct platform_device *pdev)
 
 	twl6030_interrupt_unmask(PWRON_INT, REG_INT_MSK_LINE_A);
 	twl6030_interrupt_unmask(PWRON_INT, REG_INT_MSK_STS_A);
-	device_init_wakeup(&pdev->dev, true);
-	return 0;
+
+	/* A press wakes the Glass from suspend. */
+	err = devm_device_init_wakeup(&pdev->dev);
+	return err ?: devm_pm_set_wake_irq(&pdev->dev, irq);
 }
 
 static const struct of_device_id twl6030_pwrbutton_of_match[] = {

@@ -5,9 +5,10 @@
 let
   glass-display = pkgs.writeShellApplication {
     name = "glass-display";
-    runtimeInputs = with pkgs; [
-      coreutils
-      gawk
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.gawk
+      config.systemd.package # systemctl suspend, systemd-inhibit
     ];
     text = builtins.readFile ./glass-display.sh;
   };
@@ -51,9 +52,14 @@ in
   };
 
   # Blank after a minute without touchpad input or when the Glass is taken
-  # off; a touch or putting it on brings it back.
+  # off; a touch or putting it on brings it back. With glass.sleep.* set, the
+  # same service suspends the Glass.
   systemd.services.glass-display-idle = {
-    description = "Blank the Glass display when idle or not worn";
+    description = "Blank the Glass display (and suspend) when idle or not worn";
+    environment = {
+      GLASS_SLEEP_IDLE = toString config.glass.sleep.idle;
+      GLASS_SLEEP_REMOVED = toString config.glass.sleep.whenRemoved;
+    };
     wantedBy = [ "multi-user.target" ];
     after = [ "systemd-modules-load.service" ];
     serviceConfig = {

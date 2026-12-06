@@ -1,0 +1,33 @@
+--- a/arch/arm/mach-omap2/pm.c	2026-12-05 10:14:06.840722908 -0500
++++ b/arch/arm/mach-omap2/pm.c	2026-12-05 10:14:06.864723417 -0500
+@@ -89,9 +89,18 @@
+ 	return ret;
+ }
+ 
++/*
++ * Suspend-to-idle has no s2idle_ops on OMAP, so it runs these hooks too. The
++ * forced idle polling is only for suspend-to-RAM: in s2idle it would keep
++ * both CPUs spinning, out of every idle state, for the whole sleep.
++ */
++static bool omap_pm_polling;
++
+ static int omap_pm_begin(suspend_state_t state)
+ {
+-	cpu_idle_poll_ctrl(true);
++	omap_pm_polling = state != PM_SUSPEND_TO_IDLE;
++	if (omap_pm_polling)
++		cpu_idle_poll_ctrl(true);
+ 	if (soc_is_omap34xx())
+ 		omap_prcm_irq_prepare();
+ 	return 0;
+@@ -99,7 +108,9 @@
+ 
+ static void omap_pm_end(void)
+ {
+-	cpu_idle_poll_ctrl(false);
++	if (omap_pm_polling)
++		cpu_idle_poll_ctrl(false);
++	omap_pm_polling = false;
+ }
+ 
+ static void omap_pm_wake(void)

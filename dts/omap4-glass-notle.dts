@@ -61,23 +61,28 @@
 		ranges;
 
 		/*
-		 * Same place and layout as the stock kernel's ram_console
-		 * (persistent_ram, "DBGC" header, Reed-Solomon ECC with 16 parity
-		 * bytes per 128-byte block, symsize 8, poly 0x11d: the defaults of
-		 * both the 3.4 and mainline code). With only a console zone of the
-		 * full size, the stock kernel shows this kernel's log as
-		 * /proc/last_kmsg after a warm reset, and the reverse. A long
+		 * Inside the stock ram_console area (0xa0000000, 2 MiB), which the
+		 * flashed image also reserves. The bootloader rewrites a header at
+		 * 0xa0000000 on every warm boot and a kernel using the old layout keeps
+		 * its ECC parity in the last 256 KiB, so: no ECC, twelve 64 KiB
+		 * panic/oops records first (only record 0 gets hit), then the console
+		 * log at 0xa00c0000-0xa01bffff, and nothing in the tail. A long
 		 * power-button press is a cold reset and loses RAM.
 		 */
 		ramoops@a0000000 {
 			compatible = "ramoops";
-			reg = <0xa0000000 0x200000>;
+			reg = <0xa0000000 0x1c0000>;
 			no-map;
-			record-size = <0>;
-			console-size = <0x200000>;
+			record-size = <0x10000>;
+			console-size = <0x100000>;
 			ftrace-size = <0>;
 			pmsg-size = <0>;
-			ecc-size = <16>;
+		};
+
+		/* The old layout's ECC parity tail: kept unused. */
+		ramoops-tail@a01c0000 {
+			reg = <0xa01c0000 0x40000>;
+			no-map;
 		};
 
 		/*
@@ -603,6 +608,8 @@
 		pinctrl-0 = <&touchpad_pins>;
 		interrupts-extended = <&gpio1 3 IRQ_TYPE_LEVEL_LOW>;	/* gpio_wk3 */
 		vdd-supply = <&vusim>;
+		/* A touch wakes the Glass from suspend (the sensor dozes, still sensing). */
+		wakeup-source;
 		#address-cells = <1>;
 		#size-cells = <0>;
 
@@ -646,6 +653,9 @@
 		pinctrl-names = "default";
 		pinctrl-0 = <&glasshub_pins>;
 		interrupts-extended = <&gpio1 1 IRQ_TYPE_EDGE_FALLING>;	/* gpio_wk1 */
+		/* SIM pad bank I/O and bias cells: see glasshub_pad_bias(). */
+		google,usimio = <&usimio 0x0>;
+		google,usim-pbias = <&omap4_padconf_global 0x60>;
 	};
 
 	imu@68 {
@@ -747,6 +757,45 @@
 
 #include "twl6030.dtsi"
 #include "twl6030_omap4.dtsi"
+
+/*
+ * The TWL6030 ignores writes to its RTC (time, alarm, alarm enable) while its
+ * MSECURE input is low. twl6030_omap4.dtsi muxes that pad as sys_drm_msecure,
+ * which on this HS OMAP4 the secure world holds low while Linux runs, so
+ * alarms were silently dropped. Mux it as gpio_wk6 and drive it high, as TI's
+ * own OMAP4 tablet board file did.
+ */
+&twl6030_wkup_pins {
+	pinctrl-single,pins = <
+		OMAP4_IOPAD(0x054, PIN_OUTPUT | MUX_MODE3)	/* fref_clk0_out.gpio_wk6 */
+	>;
+};
+
+&gpio1 {
+	msecure-hog {
+		gpio-hog;
+		gpios = <6 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "twl6030-msecure";
+	};
+};
+/*
+ * Nothing sits on the GPMC (external memory bus). ti-sysc lists it among the
+ * modules it resets and re-programs on every exit from deep CPU idle; during
+ * suspend-to-idle that write hits a GPMC whose interconnect is already idle.
+ */
+&{/ocp/target-module@50000000} {
+	status = "disabled";
+};
+
+/* CONTROL_USIMIO (0x4a31e600): power for the SIM pad bank's I/O cell. */
+&{/ocp/interconnect@4a300000/segment@10000/target-module@e000} {
+	usimio: syscon@600 {
+		compatible = "syscon";
+		reg = <0x600 0x4>;
+	};
+};
+
 #include "omap4-mcpdm.dtsi"
 
 &dmic {

@@ -40,6 +40,14 @@ let
       ./glass-export-vmalloc-node-range.patch
       # Bluetooth UART: no CPU latency limit with hardware flow control.
       ./glass-8250-omap-flow-control-qos.patch
+      # TWL6030 wake sources (RTC, power button) must reach the CPU in s2idle.
+      ./glass-twl6030-irq-s2idle-wake.patch
+      # Charger monitor work must stop before the I2C bus suspends.
+      ./glass-twl6030-charger-suspend.patch
+      # OMAP suspend hooks force idle polling, which s2idle runs too: CPUs spin all sleep.
+      ./glass-omap-s2idle-no-poll.patch
+      # MUSB: gadget I/O queued during system suspend must wait for resume.
+      ./glass-musb-system-suspend-flag.patch
     ];
     postPatch = ''
       cat >> init/Kconfig <<'EOF'

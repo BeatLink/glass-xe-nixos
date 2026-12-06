@@ -24,6 +24,7 @@ in
     ./audio.nix
     ./power.nix
     ./camera.nix
+    ./battery-log.nix
   ];
 
   options.glass = {
@@ -49,6 +50,26 @@ in
         image's busybox stage 1.
       '';
     };
+
+    sleep = {
+      idle = lib.mkOption {
+        type = lib.types.ints.unsigned;
+        default = 0;
+        example = 300;
+        description = ''
+          Suspend after this many seconds without touchpad input; 0 never.
+          `glass-display sleep-after` overrides it at runtime. Apps keep the
+          Glass awake with a logind sleep inhibitor (systemd-inhibit
+          --what=sleep).
+        '';
+      };
+      whenRemoved = lib.mkOption {
+        type = lib.types.ints.unsigned;
+        default = 0;
+        example = 10;
+        description = "Suspend this many seconds after the Glass is taken off; 0 never.";
+      };
+    };
   };
 
   config = {
@@ -66,6 +87,9 @@ in
       "pd_ignore_unused"
       # Like stock: only the lower GiB (see the memory node in the DTS).
       "mem=1024M"
+      # Suspend is s2idle: OMAP4's deep sleep (device OFF) is not implemented
+      # for this HS part in mainline.
+      "mem_sleep_default=s2idle"
       # Writing PHY_PD to CONTROL_DEV_CONF this early freezes the Glass so hard
       # that not even the watchdog resets it (found by boot-trace bisection).
       # The USB PHY driver powers the PHY up and down itself later.

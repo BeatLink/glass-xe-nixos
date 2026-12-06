@@ -15,7 +15,10 @@
 #include <linux/interrupt.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/mfd/syscon.h>
 #include <linux/of.h>
+#include <linux/pm_wakeirq.h>
+#include <linux/regmap.h>
 
 #define REG_STATUS		0x00	/* read clears the interrupt sources */
 #define REG_PART_ID		0x01
@@ -27,13 +30,18 @@
 #define REG16_DOFF_THRESHOLD	0x80
 #define REG16_DON_THRESHOLD	0x81
 #define REG16_PROX_RAW		0x82
+#define REG16_PROX_DATA		0x83	/* FIFO of buffered samples */
 
 #define CMD_APP_VERSION		0xf6
 #define CMD_BOOTLOADER_VERSION	0xf7
 #define CMD_BOOT		0xfa
 
+#define IRQ_PASSTHRU		BIT(0)
 #define IRQ_WINK		BIT(1)
 #define IRQ_DON_DOFF		BIT(2)
+#define IRQ_DEBUG		BIT(3)
+#define STATUS_OVERFLOW		BIT(7)	/* the MCU's prox sample FIFO is full */
+#define PROX_DATA_END		0x8000	/* last sample in the FIFO */
 
 #define GLASSHUB_PART_ID	0xbb
 #define MIN_APP_VERSION		((1 << 8) | 12)
@@ -119,6 +127,18 @@ static irqreturn_t glasshub_irq(int irq, void *data)
 	mutex_lock(&hub->lock);
 	if (glasshub_read(hub, REG_STATUS, &status))
 		goto out;
+	/*
+	 * Buffered samples: nothing here uses them, but the MCU keeps raising
+	 * its interrupt (seen at ~50-90/s, status 0x80) until the FIFO is read
+	 * out, as the stock driver did. Bounded in case it never ends.
+	 */
+	if (status & (IRQ_PASSTHRU | IRQ_DEBUG | STATUS_OVERFLOW)) {
+		unsigned int v, n;
+
+		for (n = 0; n < 256; n++)
+			if (glasshub_read(hub, REG16_PROX_DATA, &v) || v == 0xffff || (v & PROX_DATA_END))
+				break;
+	}
 	if (status & IRQ_DON_DOFF)
 		glasshub_report_don(hub);
 	if (status & IRQ_WINK) {
@@ -305,6 +325,44 @@ static void glasshub_pause(void *data)
 	glasshub_write(hub, REG_PAUSE, 1);
 }
 
+/*
+ * The MCU's interrupt line lands on sim_clk (gpio_wk1), in the SIM pad bank.
+ * Those pads only read their input with the USIM I/O cell powered up
+ * (CONTROL_USIMIO.USIM_PWRDNZ) and its bias cell on in 1.8 V mode
+ * (CONTROL_PBIASLITE.USIM_PBIASLITE_PWRDNZ, VMODE clear), as the stock board
+ * file set them. Left off, the line reads low forever: no MCU interrupt ever
+ * arrives, and the GPIO driver's idle edge replay fires a phantom one on every
+ * deep-idle exit (~90/s).
+ */
+#define USIMIO_PWRDNZ		BIT(28)
+#define PBIAS_USIM_PWRDNZ	BIT(28)
+#define PBIAS_USIM_VMODE	BIT(27)
+
+static int glasshub_update_syscon(struct device *dev, const char *prop,
+				  u32 mask, u32 val)
+{
+	struct regmap *map;
+	unsigned int offset;
+
+	map = syscon_regmap_lookup_by_phandle_args(dev->of_node, prop, 1, &offset);
+	if (IS_ERR(map))
+		return PTR_ERR(map) == -ENOENT ? 0 : PTR_ERR(map);
+	return regmap_update_bits(map, offset, mask, val);
+}
+
+static int glasshub_pad_bias(struct device *dev)
+{
+	int ret;
+
+	ret = glasshub_update_syscon(dev, "google,usimio", USIMIO_PWRDNZ, USIMIO_PWRDNZ);
+	ret = ret ?: glasshub_update_syscon(dev, "google,usim-pbias",
+					    PBIAS_USIM_PWRDNZ | PBIAS_USIM_VMODE,
+					    PBIAS_USIM_PWRDNZ);
+	if (ret)
+		return dev_err_probe(dev, ret, "cannot power the SIM pad cells\n");
+	return 0;
+}
+
 static int glasshub_probe(struct i2c_client *client)
 {
 	struct device *dev = &client->dev;
@@ -351,10 +409,20 @@ static int glasshub_probe(struct i2c_client *client)
 	if (ret)
 		return ret;
 
+	ret = glasshub_pad_bias(dev);
+	if (ret)
+		return ret;
+
 	ret = devm_request_threaded_irq(dev, client->irq, NULL, glasshub_irq,
 					IRQF_ONESHOT, "glasshub", hub);
 	if (ret)
 		return dev_err_probe(dev, ret, "cannot request irq\n");
+
+	/* Putting the Glass on (or a wink) wakes it from suspend. */
+	ret = devm_device_init_wakeup(dev);
+	ret = ret ?: devm_pm_set_wake_irq(dev, client->irq);
+	if (ret)
+		return ret;
 
 	/* Initial state, and clear anything pending from before the irq. */
 	mutex_lock(&hub->lock);

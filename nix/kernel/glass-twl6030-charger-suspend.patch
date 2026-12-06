@@ -1,0 +1,54 @@
+--- a/drivers/power/supply/twl6030_charger.c	2026-12-05 06:51:18.363109375 -0500
++++ b/drivers/power/supply/twl6030_charger.c	2026-12-05 06:51:18.391109688 -0500
+@@ -198,6 +198,7 @@
+ 	int			input_current_limit;
+ 	struct iio_channel	*channel_vusb;
+ 	struct delayed_work	charger_monitor;
++	bool			monitor_was_pending;
+ 	bool			extended_current_range;
+ };
+ 
+@@ -553,6 +554,35 @@
+ 	return 0;
+ }
+ 
++#ifdef CONFIG_PM_SLEEP
++/*
++ * The monitor work runs on system_wq, which is not frozen for suspend: left
++ * alone it fires after the I2C controller has suspended and the bus access
++ * ends in an external abort. Stop it before the devices suspend, restart it
++ * on resume.
++ */
++static int twl6030_charger_suspend(struct device *dev)
++{
++	struct twl6030_charger_info *charger = dev_get_drvdata(dev);
++
++	charger->monitor_was_pending =
++		cancel_delayed_work_sync(&charger->charger_monitor);
++	return 0;
++}
++
++static int twl6030_charger_resume(struct device *dev)
++{
++	struct twl6030_charger_info *charger = dev_get_drvdata(dev);
++
++	if (charger->monitor_was_pending)
++		schedule_delayed_work(&charger->charger_monitor, 0);
++	return 0;
++}
++#endif
++
++static SIMPLE_DEV_PM_OPS(twl6030_charger_pm_ops, twl6030_charger_suspend,
++			 twl6030_charger_resume);
++
+ static const struct twl6030_charger_chip_data twl6030_data = {
+ 	.extended_current_range = false,
+ };
+@@ -573,6 +603,7 @@
+ 	.driver	= {
+ 		.name	= "twl6030_charger",
+ 		.of_match_table = twl_charger_of_match,
++		.pm	= &twl6030_charger_pm_ops,
+ 	},
+ };
+ module_platform_driver(twl6030_charger_driver);

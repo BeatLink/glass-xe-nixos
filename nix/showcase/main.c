@@ -1900,14 +1900,16 @@ static void fullscreen_leave(void)
 
 enum gesture { G_NONE, G_NEXT, G_PREV, G_TAP, G_DOWN, G_CAMERA, G_POWER, G_WINK };
 
-/* Swipe down on the home card: display off, as glass-display's idle blank
- * (DPMS off through fb0 and the marker it checks); its idle service turns
- * the display back on at the next touch. */
+/* Swipe down on the home card: sleep. glass-display blanks the display and
+ * suspends; a touch, putting the Glass on or the power button wakes it, and
+ * the touch that wakes it is not passed on (see touch start). Without
+ * glass-display (another image), just turn the display off. */
 static void display_off(void)
 {
 	mkdir("/run/glass-display", 0755);
 	touch_file(BLANKED, true);
 	write_str("/sys/class/graphics/fb0/blank", "4");
+	job_start("glass-display sleep", NULL, NULL);
 }
 
 static void on_gesture(enum gesture g)

@@ -18,6 +18,9 @@
   environment.etc."wpa_supplicant/imperative.conf".source = "/var/lib/wpa_supplicant/imperative.conf";
   # The service's sandbox only sees /etc and /nix/store; let it reach the target.
   systemd.services.wpa_supplicant-wlan0.serviceConfig.BindPaths = [ "/var/lib/wpa_supplicant" ];
+  # brcmfmac tears wlan0 down and registers it again on every resume from
+  # suspend; start wpa_supplicant whenever the interface appears, not only at boot.
+  systemd.services.wpa_supplicant-wlan0.wantedBy = [ "sys-subsystem-net-devices-wlan0.device" ];
   systemd.tmpfiles.rules = [
     "d /var/lib/wpa_supplicant 0750 wpa_supplicant wpa_supplicant -"
     "f /var/lib/wpa_supplicant/imperative.conf 0660 wpa_supplicant wpa_supplicant -"

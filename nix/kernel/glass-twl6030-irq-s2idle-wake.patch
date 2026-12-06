@@ -1,0 +1,43 @@
+diff -ruN a/drivers/mfd/twl6030-irq.c b/drivers/mfd/twl6030-irq.c
+--- a/drivers/mfd/twl6030-irq.c
++++ b/drivers/mfd/twl6030-irq.c
+@@ -119,29 +119,29 @@
+ static int twl6030_irq_pm_notifier(struct notifier_block *notifier,
+ 				   unsigned long pm_event, void *unused)
+ {
+-	int chained_wakeups;
+ 	struct twl6030_irq *pdata = container_of(notifier, struct twl6030_irq,
+ 						  pm_nb);
+ 
+ 	switch (pm_event) {
+ 	case PM_SUSPEND_PREPARE:
+-		chained_wakeups = atomic_read(&pdata->wakeirqs);
+-
+-		if (chained_wakeups && !pdata->irq_wake_enabled) {
++		/*
++		 * Children arm their wake irqs later (rtc on alarm, dedicated
++		 * wake irqs only at suspend_noirq), so the count is not final
++		 * here: keep the PIH line wake-capable. Do not disable_irq() it either: that masks the line,
++		 * and suspend-to-idle has no PRCM pad wakeup to fall back on,
++		 * so nothing behind the TWL6030 could wake the system.
++		 * suspend_device_irqs() already stops the irq thread before
++		 * the I2C bus suspends and leaves wake-armed lines live.
++		 */
++		if (!pdata->irq_wake_enabled) {
+ 			if (enable_irq_wake(pdata->twl_irq))
+ 				pr_err("twl6030 IRQ wake enable failed\n");
+ 			else
+ 				pdata->irq_wake_enabled = true;
+-		} else if (!chained_wakeups && pdata->irq_wake_enabled) {
+-			disable_irq_wake(pdata->twl_irq);
+-			pdata->irq_wake_enabled = false;
+ 		}
+-
+-		disable_irq(pdata->twl_irq);
+ 		break;
+ 
+ 	case PM_POST_SUSPEND:
+-		enable_irq(pdata->twl_irq);
+ 		break;
+ 
+ 	default:

@@ -203,6 +203,18 @@
   # display). Holding it for several seconds is the PMIC's hard power-off.
   services.logind.settings.Login.HandlePowerKey = "poweroff";
 
+  # Suspend after 5 minutes without input and 10 s after the Glass is taken
+  # off (glass-display sleep-after changes the first at runtime). A touch or
+  # putting the Glass on wakes it; a power press while asleep wakes it and
+  # then shuts down.
+  glass.sleep = {
+    idle = 300;
+    whenRemoved = 10;
+  };
+
+  # Battery drain while awake and per suspend: `glass-battery-log report`.
+  glass.batteryLog.enable = true;
+
   # /var is on /data, so keep the journal across boots.
   services.journald.storage = "persistent";
 

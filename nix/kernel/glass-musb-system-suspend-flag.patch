@@ -1,0 +1,25 @@
+--- a/drivers/usb/musb/musb_core.c	2026-12-05 13:07:29.436761362 -0500
++++ b/drivers/usb/musb/musb_core.c	2026-12-05 13:07:29.470762172 -0500
+@@ -2841,6 +2841,14 @@
+ 
+ 	musb_save_context(musb);
+ 
++	/*
++	 * The glue layer gates the controller's clocks after this. Mark it
++	 * suspended as runtime suspend does, so that gadget requests queued
++	 * meanwhile (a network packet during suspend-to-idle, say) wait for
++	 * resume instead of touching unclocked registers.
++	 */
++	musb->is_runtime_suspended = 1;
++
+ 	spin_unlock_irqrestore(&musb->lock, flags);
+ 	return 0;
+ }
+@@ -2885,6 +2893,7 @@
+ 	if (error)
+ 		dev_err(musb->controller, "resume work failed with %i\n",
+ 			error);
++	musb->is_runtime_suspended = 0;
+ 	spin_unlock_irqrestore(&musb->lock, flags);
+ 
+ 	pm_runtime_mark_last_busy(dev);

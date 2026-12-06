@@ -26,11 +26,14 @@ Everything is built with Nix, cross-compiled from x86_64 Linux.
 | Battery | bq27520 gauge (`/sys/class/power_supply/bq27520-0`: capacity, status, voltage, current); charging over USB through mainline's `twl6030_charger` (4.2 V, up to 500 mA) |
 | IMU | MPU9150 accelerometer/gyro/compass as IIO device `mpu9150`, with the Glass's mounting matrix |
 | Showcase app | The display boots into `glass-showcase`: one card per feature, each showing it live and testing it (swipe forward/back between cards, tap for a card's actions, swipe down to go back or, on the home card, to turn the display off) |
+| Suspend | Suspend-to-idle with RTC alarm, power-button, put-on and touch wake; sleeps after 5 min idle, 10 s after the Glass is taken off, or on swipe down from home (see [docs/roadmap.md](docs/roadmap.md#suspend) for what is still open) |
 | Reboot targets | `systemctl reboot` → boot partition (Android); `--reboot-argument=recovery` → recovery; `--reboot-argument=bootloader` → fastboot |
 
-Not yet: camera (OV5680; in progress and off by default, see `glass.camera.enable` below), wink input (the glasshub MCU's own wink detector stays silent without the stock per-user calibration; winks show clearly in its raw eye-sensor reading, `proximity` in sysfs), suspend. Known issue: the microphone records
+Not yet: camera (OV5680; in progress and off by default, see `glass.camera.enable` below), wink input (the glasshub MCU's own wink detector stays silent without the stock per-user calibration; winks show clearly in its raw eye-sensor reading, `proximity` in sysfs). Known issue: the microphone records
 only about 9 dB above its noise floor (speech near -54 dBFS); stock ran it through the ABE DSP, which mainline lacks. Also: killing a
 GL client mid-frame and starting another at once has hung the Glass once (the hardware watchdog reset it).
+
+Open work is tracked in [docs/roadmap.md](docs/roadmap.md).
 
 Tested on one XE-C (board revision V1.5 PROTO, stock XE24). Other revisions may differ in GPIOs.
 
@@ -79,6 +82,11 @@ Two options connect it to the system around it: `glass.firmwareDir` (where the B
 system partition live; default `/var/lib/glass-firmware`, which the standalone stage 1 fills) and
 `glass.initramfs` (the stage 1 built into the kernel; default the standalone one). The stock bootloader
 cannot load a separate ramdisk, so a system with its own stage 1 sets `glass.initramfs`.
+
+`glass.batteryLog.enable` (on in the standalone image) logs the battery while awake, once a minute, and the
+gauge's charge before and after every suspend, with its length and wake IRQ. `glass-battery-log report` sums
+it up (average mA awake with the display on and off, and asleep, on battery only); the raw CSVs are in
+`/var/lib/glass-battery`.
 
 `glass.camera.enable` (off by default) adds the camera drivers in `nix/iss-driver/` and `v4l-utils`. The sensor
 answers on I2C and its CSI-2 link decodes cleanly at about 56 fps, but the ISS stops writing to memory early in
@@ -176,6 +184,30 @@ Things that differ from what a mainline OMAP4 board expects:
   with hardware flow control, where RTS stops the sender before the FIFO overruns.
 - Never scan I2C bus 3 (i2c4 in the device tree): probing unknown addresses wedges the glasshub MCU, which
   then holds the bus across warm resets, and a scan under stock hung the Glass. Read only known addresses.
+- The TWL6030 ignores writes to its RTC (time, alarm, alarm enable) while its MSECURE input is low. Mainline
+  muxes that pad as `sys_drm_msecure`, which the secure world holds low on this HS OMAP4, so alarms were
+  silently dropped while the driver reported them set. The device tree muxes it as `gpio_wk6`, held high.
+- The glasshub interrupt sits on `sim_clk` (`gpio_wk1`), in the SIM pad bank. Those pads only read their input
+  with the USIM I/O cell (`CONTROL_USIMIO`) and its bias cell (`CONTROL_PBIASLITE`, 1.8 V mode) powered, as
+  the stock board file set them; mainline leaves both off. The line then reads low forever: no head-sensor
+  interrupt ever arrives, and gpio-omap's edge replay on deep-idle exit fires a phantom one about 90 times
+  a second. The glasshub driver powers both cells through syscon phandles.
+- Mainline's `twl6030_charger` polls the charger every 10 s from a work item that keeps running during
+  suspend, after the I2C bus has suspended, and the access ends in an external abort. A patch stops it on
+  suspend and restarts it on resume.
+- The mainline TWL6030 interrupt driver masks its line for the whole of system suspend, which s2idle can't
+  survive: every PMIC wake source (RTC, power button) sits behind it. A patch keeps it live and wake-armed.
+- OMAP's suspend hooks force idle polling for every suspend, and suspend-to-idle runs them too: both CPUs
+  spun for the whole sleep (450 mA asleep against 261 mA awake). A patch limits the polling to
+  suspend-to-RAM.
+- ti-sysc resets and reprograms the GPMC on every exit from deep CPU idle (a quirk for other TI chips). In
+  suspend-to-idle that write lands on an idle interconnect and ends in an asynchronous bus error, which
+  then kills whatever runs first (systemd, D-Bus) with SIGBUS. Nothing uses the GPMC on the Glass; the
+  device tree disables it.
+- MUSB never marks itself suspended on system suspend, only on runtime suspend, so a gadget packet sent
+  during suspend-to-idle (network timers keep running) read the unclocked controller. A patch sets the flag.
+- brcmfmac registers `wlan0` anew on every resume; `wpa_supplicant-wlan0` is started whenever the
+  interface appears, not only at boot.
 - The display FPGA is configured by the bootloader; mainline's `ice40-spi` FPGA manager would reset it at probe.
 - TWL6030 differences from stock not yet aligned: CLK32KG is off (stock on), VMMC (3.0 V) and VDAC are on
   (stock off). None of them affect anything that works today.
