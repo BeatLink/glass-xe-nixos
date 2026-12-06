@@ -28,7 +28,7 @@ Everything is built with Nix, cross-compiled from x86_64 Linux.
 | Showcase app | The display boots into `glass-showcase`: one card per feature, each showing it live and testing it (swipe forward/back between cards, tap for a card's actions, swipe down to go back or, on the home card, to turn the display off) |
 | Reboot targets | `systemctl reboot` → boot partition (Android); `--reboot-argument=recovery` → recovery; `--reboot-argument=bootloader` → fastboot |
 
-Not yet: camera (OV5680, driven by firmware on the Ducati M3 core in stock; no `/dev/video`), wink input (the glasshub MCU's own wink detector stays silent without the stock per-user calibration; winks show clearly in its raw eye-sensor reading, `proximity` in sysfs), suspend. Known issue: the microphone records
+Not yet: camera (OV5680; in progress and off by default, see `glass.camera.enable` below), wink input (the glasshub MCU's own wink detector stays silent without the stock per-user calibration; winks show clearly in its raw eye-sensor reading, `proximity` in sysfs), suspend. Known issue: the microphone records
 only about 9 dB above its noise floor (speech near -54 dBFS); stock ran it through the ABE DSP, which mainline lacks. Also: killing a
 GL client mid-frame and starting another at once has hung the Glass once (the hardware watchdog reset it).
 
@@ -45,6 +45,7 @@ Tested on one XE-C (board revision V1.5 PROTO, stock XE24). Other revisions may 
 | `nix/display-driver/` | `notle-display`: drm_panel + backlight for the iCE40 FPGA / LCoS display |
 | `nix/showcase/` | `glass-showcase`, the card-based hardware tour on the display (C, LVGL on the framebuffer) |
 | `nix/extra-drivers/` | Out-of-tree modules: TWL6030 power button, LTR-506 light/proximity sensor |
+| `nix/iss-driver/` | Camera, work in progress: mainline's `omap4iss` staging driver (removed after 6.12) ported to 6.18, plus an OV5680 sensor driver |
 | `nix/sgx-driver/` | `pvrsrvkm` for the SGX540, built out of tree from Maemo Leste's Droid 4 kernel |
 | `nix/sgx-userspace/` | SGX DDK 1.17 user-mode libraries and Maemo Leste's Mesa fork |
 | `nix/hardware/` | Hardware layer, exported as `nixosModules.default`: kernel, drivers, firmware links, display/GPU/audio/power services |
@@ -78,6 +79,10 @@ Two options connect it to the system around it: `glass.firmwareDir` (where the B
 system partition live; default `/var/lib/glass-firmware`, which the standalone stage 1 fills) and
 `glass.initramfs` (the stage 1 built into the kernel; default the standalone one). The stock bootloader
 cannot load a separate ramdisk, so a system with its own stage 1 sets `glass.initramfs`.
+
+`glass.camera.enable` (off by default) adds the camera drivers in `nix/iss-driver/` and `v4l-utils`. The sensor
+answers on I2C and its CSI-2 link decodes cleanly at about 56 fps, but the ISS stops writing to memory early in
+the first frame, so no usable image comes out yet.
 
 ## Before you start
 

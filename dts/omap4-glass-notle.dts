@@ -212,6 +212,20 @@
 	pinctrl-names = "default";
 	pinctrl-0 = <&usb_mux_pins &display_ctrl_pins>;
 
+	i2c2_pins: i2c2-pins {
+		pinctrl-single,pins = <
+			OMAP4_IOPAD(0x126, PIN_INPUT_PULLUP | MUX_MODE0)	/* i2c2_scl */
+			OMAP4_IOPAD(0x128, PIN_INPUT_PULLUP | MUX_MODE0)	/* i2c2_sda */
+		>;
+	};
+
+	/* CAM_PWDN (OV5680 XSHUTDOWN, low = off); its pad bank runs on VMMC. */
+	camera_pins: camera-pins {
+		pinctrl-single,pins = <
+			OMAP4_IOPAD(0x0e2, PIN_OUTPUT | MUX_MODE3)		/* sdmmc1_clk.gpio_100 */
+		>;
+	};
+
 	twl6040_pins: twl6040-pins {
 		pinctrl-single,pins = <
 			OMAP4_IOPAD(0x120, PIN_OUTPUT | MUX_MODE3)	/* hdq_sio.gpio_127, AUDPWRON */
@@ -376,6 +390,13 @@
 };
 
 &omap4_pmx_wkup {
+	/* OV5680 XCLK (auxclk1); the stock firmware requested "AuxClk 1". */
+	camera_xclk_pins: camera-xclk-pins {
+		pinctrl-single,pins = <
+			OMAP4_IOPAD(0x058, PIN_OUTPUT | MUX_MODE0)		/* fref_clk1_out */
+		>;
+	};
+
 	camera_button_pins: camera-button-pins {
 		pinctrl-single,pins = <
 			OMAP4_IOPAD(0x056, PIN_INPUT_PULLUP | MUX_MODE3)	/* fref_clk3_req.gpio_wk30 */
@@ -523,8 +544,50 @@
 	};
 };
 
+/*
+ * Camera sensor bus. Empty under stock Linux because the Ducati M3 firmware
+ * drove the sensor itself; the firmware names it S1_OV5680_I2C_EVT2.
+ */
 &i2c2 {
-	status = "disabled";	/* registered but empty on stock */
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c2_pins>;
+	clock-frequency = <400000>;
+
+	/*
+	 * OmniVision OV5680, 5 MP raw Bayer, 2-lane MIPI CSI-2 into CSI2A.
+	 * 0x36 is the OV5680 default (SID low); 0x10 if SID is strapped high.
+	 */
+	camera@36 {
+		compatible = "ovti,ov5680";
+		reg = <0x36>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&camera_pins &camera_xclk_pins>;
+
+		clocks = <&auxclk1_ck>;
+		assigned-clocks = <&auxclk1_ck>;
+		/*
+		 * UNVERIFIED: the stock XCLK rate is not known. 19.2 MHz
+		 * (sys_clkin 38.4 MHz / 2) makes the stock PLL values give
+		 * 2592x1944 at ~15 fps; 24 MHz is the other usual choice.
+		 */
+		assigned-clock-rates = <19200000>;
+
+		avdd-supply = <&vaux2>;
+		dovdd-supply = <&v1v8>;
+		dvdd-supply = <&vaux3>;
+		/* MMC1 pad bias cell, so gpio_100 drives at 1.8 V. */
+		gpio-io-supply = <&pbias_mmc_reg>;
+		reset-gpios = <&gpio4 4 GPIO_ACTIVE_LOW>;	/* gpio_100 */
+
+		port {
+			ov5680_out: endpoint {
+				remote-endpoint = <&iss_csi2a_in>;
+				/* UNVERIFIED: lane positions on the CSI2A PHY. */
+				clock-lanes = <1>;
+				data-lanes = <2 3>;
+			};
+		};
+	};
 };
 
 &i2c3 {
@@ -727,7 +790,18 @@
 	regulator-always-on;
 };
 
-/* 1.2 V, always on in the stock kernel; consumer unknown (display path?) */
+/*
+ * MMC1 pad bank supply. No SD card here: stock ran it at 1.8 V for the
+ * camera power-down line on gpio_100 (sdmmc1_clk), and the pad bias cell
+ * (pbias_mmc_reg, taken by the sensor) must match.
+ */
+&vmmc {
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <1800000>;
+	regulator-always-on;
+};
+
+/* 1.2 V: the OV5680 core supply (DVDD); always on in the stock kernel. */
 &vaux3 {
 	regulator-min-microvolt = <1200000>;
 	regulator-max-microvolt = <1200000>;
@@ -748,4 +822,44 @@
 
 &vana {
 	regulator-always-on;
+};
+
+/*
+ * OMAP4 imaging subsystem (nix/iss-driver). Register ranges in the driver's
+ * order; CONTROL_CAMERA_RX is 0x68 into the padconf global syscon.
+ */
+&{/ocp/target-module@52000000} {
+	iss: iss@0 {
+		compatible = "ti,omap4-iss";
+		reg = <0x00000 0x100>,		/* top */
+		      <0x01000 0x170>,		/* csi2_a_regs1 */
+		      <0x01170 0x020>,		/* camerarx_core1 */
+		      <0x01400 0x170>,		/* csi2_b_regs1 */
+		      <0x01570 0x020>,		/* camerarx_core2 */
+		      <0x02000 0x200>,		/* bte */
+		      <0x10000 0x0a0>,		/* isp_sys1 */
+		      <0x10400 0x400>,		/* isp_resizer */
+		      <0x10800 0x800>,		/* isp_ipipe */
+		      <0x11000 0x200>,		/* isp_isif */
+		      <0x11200 0x080>;		/* isp_ipipeif */
+		interrupts = <GIC_SPI 24 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&iss_clkctrl OMAP4_ISS_CLKCTRL 0>,
+			 <&iss_clkctrl OMAP4_ISS_CLKCTRL 8>;
+		clock-names = "iss_fck", "iss_ctrlclk";
+		syscon = <&omap4_padconf_global 0x68>;
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {	/* CSI2A, PHY1 */
+				reg = <0>;
+				iss_csi2a_in: endpoint {
+					remote-endpoint = <&ov5680_out>;
+					clock-lanes = <1>;
+					data-lanes = <2 3>;
+				};
+			};
+		};
+	};
 };

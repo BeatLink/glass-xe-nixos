@@ -23,6 +23,7 @@ in
     ./wifi.nix
     ./audio.nix
     ./power.nix
+    ./camera.nix
   ];
 
   options.glass = {
