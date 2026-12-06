@@ -30,6 +30,13 @@
       # Hardware support for any NixOS system on the Glass: kernel, device
       # tree, drivers, firmware links, display/GPU/audio/power services.
       nixosModules.default = ./nix/hardware;
+      # How NixOS boots and lives on the Glass (stage 1 in boot.img, the
+      # system under /data/nixos); everything else is the system's own choice.
+      nixosModules.base = ./nix/base;
+      # Pieces of the standalone image, for systems that want them too.
+      nixosModules.usbGadget = ./nix/nixos/usb-gadget.nix;
+      nixosModules.wifiClient = ./nix/nixos/network.nix;
+      nixosModules.showcase = ./nix/nixos/showcase.nix;
 
       nixosConfigurations.glass = glass;
 

@@ -52,7 +52,8 @@ Tested on one XE-C (board revision V1.5 PROTO, stock XE24). Other revisions may 
 | `nix/sgx-driver/` | `pvrsrvkm` for the SGX540, built out of tree from Maemo Leste's Droid 4 kernel |
 | `nix/sgx-userspace/` | SGX DDK 1.17 user-mode libraries and Maemo Leste's Mesa fork |
 | `nix/hardware/` | Hardware layer, exported as `nixosModules.default`: kernel, drivers, firmware links, display/GPU/audio/power services |
-| `nix/nixos/` | The standalone image on top of it: tmpfs root from `/data/nixos`, USB gadget, ssh, Wi-Fi client |
+| `nix/base/` | Base module: the stage 1 boot chain and the `/data/nixos` layout, for any system on the Glass |
+| `nix/nixos/` | The standalone image (a demo of the modules): USB gadget, ssh, Wi-Fi client, showcase |
 | `keys/` | Your ssh public keys (see `keys/README.md`) |
 | `scripts/repartition.py` | Optional: merge system + cache into userdata, or undo it ([docs/repartition.md](docs/repartition.md)) |
 | `scripts/try-boot.sh` | RAM-boot an image from stock Android and report how far it got |
@@ -60,19 +61,30 @@ Tested on one XE-C (board revision V1.5 PROTO, stock XE24). Other revisions may 
 
 ### Using the hardware layer in your own NixOS
 
-The repository has two layers. `nixosModules.default` (`nix/hardware/`) makes the Glass work under any NixOS
-system: the kernel with its device tree and patches, the out-of-tree drivers, the BCM4330 firmware links and
-the display, GPU, audio and power services. `nixosConfigurations.glass` adds the standalone image described
-below: a tmpfs root assembled from `/data/nixos` by the busybox stage 1, the USB gadget, ssh and a
-wpa_supplicant Wi-Fi client. A different system (its own storage, boot chain or network setup) imports only
-the module:
+The flake exports the Glass support as modules, and `nixosConfigurations.glass` (the standalone image
+described below) is one system built from them:
+
+| Module | What |
+|---|---|
+| `nixosModules.default` (`nix/hardware/`) | Makes the Glass work under any NixOS system: the kernel with its device tree and patches, the out-of-tree drivers, the BCM4330 firmware links, the display, GPU, audio and power services |
+| `nixosModules.base` (`nix/base/`) | How NixOS boots and lives on the Glass with the stock bootloader: the busybox stage 1 in `boot.img` assembles a tmpfs root from `/data/nixos`, and `switch-to-configuration` points it at the new system. Sets nothing else (users, ssh, network, locale are yours) |
+| `nixosModules.usbGadget` | USB networking (the Glass at 172.16.42.1, the host gets 172.16.42.2) and a serial console |
+| `nixosModules.wifiClient` | wpa_supplicant with networkd DHCP and Bluetooth, networks added by hand |
+| `nixosModules.showcase` | The `glass-showcase` app on the display |
+
+A system with the same storage and boot imports `default` and `base`, plus whatever else it wants; one with
+its own storage or boot chain imports only `default`:
 
 ```nix
 {
   inputs.glass.url = "github:BeatLink/glass-xe-nixos";
   outputs = { nixpkgs, glass, ... }: {
     nixosConfigurations.mine = nixpkgs.lib.nixosSystem {
-      modules = [ glass.nixosModules.default ./configuration.nix ];
+      modules = [
+        glass.nixosModules.default
+        glass.nixosModules.base
+        ./configuration.nix
+      ];
     };
   };
 }
