@@ -21,6 +21,9 @@
   # brcmfmac tears wlan0 down and registers it again on every resume from
   # suspend; start wpa_supplicant whenever the interface appears, not only at boot.
   systemd.services.wpa_supplicant-wlan0.wantedBy = [ "sys-subsystem-net-devices-wlan0.device" ];
+  # When brcmfmac re-registers wlan0 on resume, wpa_supplicant exits on its own
+  # and the device hook does not fire again; restart it instead.
+  systemd.services.wpa_supplicant-wlan0.serviceConfig = { Restart = "always"; RestartSec = 2; };
   systemd.tmpfiles.rules = [
     "d /var/lib/wpa_supplicant 0750 wpa_supplicant wpa_supplicant -"
     "f /var/lib/wpa_supplicant/imperative.conf 0660 wpa_supplicant wpa_supplicant -"

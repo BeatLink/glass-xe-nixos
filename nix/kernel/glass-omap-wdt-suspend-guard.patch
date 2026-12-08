@@ -1,0 +1,63 @@
+--- a/drivers/watchdog/omap_wdt.c
++++ b/drivers/watchdog/omap_wdt.c
+@@ -64,6 +64,7 @@
+ 	void __iomem    *base;          /* physical */
+ 	struct device   *dev;
+ 	bool		omap_wdt_users;
++	bool		suspended;	/* registers off limits until resume */
+ 	int		wdt_trgr_pattern;
+ 	struct mutex	lock;		/* to avoid races with PM */
+ };
+@@ -180,7 +181,8 @@
+ 	struct omap_wdt_dev *wdev = to_omap_wdt_dev(wdog);
+ 
+ 	mutex_lock(&wdev->lock);
+-	omap_wdt_reload(wdev);
++	if (!wdev->suspended)
++		omap_wdt_reload(wdev);
+ 	mutex_unlock(&wdev->lock);
+ 
+ 	return 0;
+@@ -192,10 +194,13 @@
+ 	struct omap_wdt_dev *wdev = to_omap_wdt_dev(wdog);
+ 
+ 	mutex_lock(&wdev->lock);
+-	omap_wdt_disable(wdev);
+-	omap_wdt_set_timer(wdev, timeout);
+-	omap_wdt_enable(wdev);
+-	omap_wdt_reload(wdev);
++	/* While suspended, only remember it; resume programs it. */
++	if (!wdev->suspended) {
++		omap_wdt_disable(wdev);
++		omap_wdt_set_timer(wdev, timeout);
++		omap_wdt_enable(wdev);
++		omap_wdt_reload(wdev);
++	}
+ 	wdog->timeout = timeout;
+ 	mutex_unlock(&wdev->lock);
+ 
+@@ -329,6 +334,13 @@
+ 		omap_wdt_disable(wdev);
+ 		pm_runtime_put_sync(wdev->dev);
+ 	}
++	/*
++	 * The watchdog core keeps pinging from its own kthread, which the
++	 * freezer leaves running. Once the module is idle its registers are
++	 * off limits: a write there ends in an imprecise external abort that
++	 * kills whichever task runs next (seen on every s2idle resume).
++	 */
++	wdev->suspended = true;
+ 	mutex_unlock(&wdev->lock);
+ 
+ 	return 0;
+@@ -339,8 +351,10 @@
+ 	struct omap_wdt_dev *wdev = platform_get_drvdata(pdev);
+ 
+ 	mutex_lock(&wdev->lock);
++	wdev->suspended = false;
+ 	if (wdev->omap_wdt_users) {
+ 		pm_runtime_get_sync(wdev->dev);
++		omap_wdt_set_timer(wdev, wdev->wdog.timeout);
+ 		omap_wdt_enable(wdev);
+ 		omap_wdt_reload(wdev);
+ 	}

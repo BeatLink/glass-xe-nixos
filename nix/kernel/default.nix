@@ -48,6 +48,8 @@ let
       ./glass-omap-s2idle-no-poll.patch
       # MUSB: gadget I/O queued during system suspend must wait for resume.
       ./glass-musb-system-suspend-flag.patch
+      # omap_wdt: no register access between suspend and resume.
+      ./glass-omap-wdt-suspend-guard.patch
     ];
     postPatch = ''
       cat >> init/Kconfig <<'EOF'
