@@ -33,6 +33,10 @@ stdenv.mkDerivation {
   # The DDK blob ships in a separate package that itself links this Mesa's
   # libgbm, so find it through the NixOS driver directory rather than a
   # store path.
+  # Hands the frontend's existing dma-buf import to EGL (EGL_EXT_image_dma_buf_import and _modifiers), which
+  # WebKit needs to share GPU frames with the display.
+  patches = [ ./sgx-dmabuf-import.patch ];
+
   postPatch = ''
     substituteInPlace src/gallium/frontends/sgx/sgx_compat.c \
       --replace-fail '"libpvr_dri_support.so"' '"/run/opengl-driver/lib/libpvr_dri_support.so"'

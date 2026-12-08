@@ -1,0 +1,134 @@
+diff --git a/src/gallium/frontends/sgx/sgx_dri.h b/src/gallium/frontends/sgx/sgx_dri.h
+index ed17bf1..6b9d5de 100644
+--- a/src/gallium/frontends/sgx/sgx_dri.h
++++ b/src/gallium/frontends/sgx/sgx_dri.h
+@@ -214,6 +214,7 @@ const __DRIconfig **PVRDRICreateConfigs(void);
+ 
+ const PVRDRIImageFormat *PVRDRIFormatToImageFormat(int iDRIFormat);
+ const PVRDRIImageFormat *PVRDRIFourCCToImageFormat(int iDRIFourCC);
++int PVRDRIImageFormatFourCCs(int iMax, int *piFourCCs);
+ const PVRDRIImageFormat *PVRDRIIMGPixelFormatToImageFormat(IMG_PIXFMT eIMGPixelFormat);
+ 
+ IMG_YUV_COLORSPACE PVRDRIToIMGColourSpace(const PVRDRIImageFormat *psFormat,
+diff --git a/src/gallium/frontends/sgx/sgx_ext.c b/src/gallium/frontends/sgx/sgx_ext.c
+index 6bf0638..613f545 100644
+--- a/src/gallium/frontends/sgx/sgx_ext.c
++++ b/src/gallium/frontends/sgx/sgx_ext.c
+@@ -76,7 +76,7 @@
+ /* Maximum version numbers for each supported extension */
+ #define PVR_DRI_TEX_BUFFER_VERSION      2
+ #define PVR_DRI2_FLUSH_VERSION          4
+-#define PVR_DRI_IMAGE_VERSION           7
++#define PVR_DRI_IMAGE_VERSION           15
+ #define PVR_DRI2_ROBUSTNESS_VERSION     1
+ #define PVR_DRI_PRIORITY_VERSION        1
+ #define PVR_DRI2_FENCE_VERSION          1
+@@ -1309,6 +1309,60 @@ __DRIimage *PVRDRIScreenGetDRIImage(void *hEGLImage)
+          screen->loaderPrivate);
+ }
+ 
++/* dma-buf import for EGL_EXT_image_dma_buf_import(_modifiers): SGX buffers are linear, so only the linear (or
++ * unspecified) modifier is accepted. */
++static __DRIimage *
++PVRDRICreateImageFromDmaBufs2(__DRIscreen *screen,
++                              int width, int height, int fourcc,
++                              uint64_t modifier,
++                              int *fds, int num_fds,
++                              int *strides, int *offsets,
++                              enum __DRIYUVColorSpace color_space,
++                              enum __DRISampleRange sample_range,
++                              enum __DRIChromaSiting horiz_siting,
++                              enum __DRIChromaSiting vert_siting,
++                              unsigned *error,
++                              void *loaderPrivate)
++{
++   if (modifier != DRM_FORMAT_MOD_LINEAR && modifier != DRM_FORMAT_MOD_INVALID)
++   {
++      *error = __DRI_IMAGE_ERROR_BAD_MATCH;
++      return NULL;
++   }
++
++   return PVRDRICreateImageFromDmaBufs(screen, width, height, fourcc,
++                                       fds, num_fds, strides, offsets,
++                                       color_space, sample_range,
++                                       horiz_siting, vert_siting,
++                                       error, loaderPrivate);
++}
++
++static bool
++PVRDRIQueryDmaBufFormats(__DRIscreen *screen, int max, int *formats,
++                         int *count)
++{
++   *count = PVRDRIImageFormatFourCCs(max, formats);
++   return true;
++}
++
++static bool
++PVRDRIQueryDmaBufModifiers(__DRIscreen *screen, int fourcc, int max,
++                           uint64_t *modifiers, unsigned int *external_only,
++                           int *count)
++{
++   if (!PVRDRIFourCCToImageFormat(fourcc))
++      return false;
++
++   if (max > 0)
++   {
++      modifiers[0] = DRM_FORMAT_MOD_LINEAR;
++      if (external_only)
++         external_only[0] = false;
++   }
++   *count = 1;
++   return true;
++}
++
+ static __DRIimageExtension pvrDRIImage = {
+    .base = {
+       .name = __DRI_IMAGE,
+@@ -1325,6 +1379,10 @@ static __DRIimageExtension pvrDRIImage = {
+    .fromPlanar = PVRDRIFromPlanar,
+    .createImageFromTexture = PVRDRICreateImageFromTexture,
+    .createImageFromFds = PVRDRICreateImageFromFds,
++   .createImageFromDmaBufs = PVRDRICreateImageFromDmaBufs,
++   .createImageFromDmaBufs2 = PVRDRICreateImageFromDmaBufs2,
++   .queryDmaBufFormats = PVRDRIQueryDmaBufFormats,
++   .queryDmaBufModifiers = PVRDRIQueryDmaBufModifiers,
+ #if defined(EGL_IMG_cl_image)
+    .createImageFromBuffer = PVRDRICreateImageFromBuffer,
+ #endif
+diff --git a/src/gallium/frontends/sgx/sgx_util.c b/src/gallium/frontends/sgx/sgx_util.c
+index 54879af..cf7ff6f 100644
+--- a/src/gallium/frontends/sgx/sgx_util.c
++++ b/src/gallium/frontends/sgx/sgx_util.c
+@@ -27,6 +27,7 @@
+ #include <assert.h>
+ 
+ #include "util/log.h"
++#include "util/macros.h"
+ #include "GL/gl.h"
+ 
+ #include "dri_screen.h"
+@@ -314,6 +315,24 @@ const PVRDRIImageFormat *PVRDRIFormatToImageFormat(int iDRIFormat)
+ 	return NULL;
+ }
+ 
++/* Lists the FourCCs that dma-buf import accepts (every format above). */
++int PVRDRIImageFormatFourCCs(int iMax, int *piFourCCs)
++{
++	unsigned i;
++	int iCount = 0;
++
++	for (i = 0; i < ARRAY_SIZE(g_asFormats); i++)
++	{
++		if (!g_asFormats[i].iDRIFourCC)
++			continue;
++		if (iMax && iCount < iMax && piFourCCs)
++			piFourCCs[iCount] = g_asFormats[i].iDRIFourCC;
++		iCount++;
++	}
++
++	return iMax ? MIN2(iCount, iMax) : iCount;
++}
++
+ const PVRDRIImageFormat *PVRDRIFourCCToImageFormat(int iDRIFourCC)
+ {
+ 	unsigned i;
