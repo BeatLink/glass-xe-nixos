@@ -33,8 +33,9 @@ stdenv.mkDerivation {
   # The DDK blob ships in a separate package that itself links this Mesa's
   # libgbm, so find it through the NixOS driver directory rather than a
   # store path.
-  # Hands the frontend's existing dma-buf import to EGL (EGL_EXT_image_dma_buf_import and _modifiers), which
-  # WebKit needs to share GPU frames with the display.
+  # Lets WebKit (WPE) share GPU frames with the display: exposes the frontend's dma-buf import to EGL
+  # (EGL_EXT_image_dma_buf_import and _modifiers) and its fences (EGL_KHR_fence_sync), and makes creating a fence
+  # kick SGX's deferred rendering, which glFlush alone does not, so a frame's dma-buf fence signals.
   patches = [ ./sgx-dmabuf-import.patch ];
 
   postPatch = ''

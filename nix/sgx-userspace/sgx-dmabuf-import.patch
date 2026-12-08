@@ -11,10 +11,10 @@ index ed17bf1..6b9d5de 100644
  
  IMG_YUV_COLORSPACE PVRDRIToIMGColourSpace(const PVRDRIImageFormat *psFormat,
 diff --git a/src/gallium/frontends/sgx/sgx_ext.c b/src/gallium/frontends/sgx/sgx_ext.c
-index 6bf0638..613f545 100644
+index 6bf0638..8c1d9d0 100644
 --- a/src/gallium/frontends/sgx/sgx_ext.c
 +++ b/src/gallium/frontends/sgx/sgx_ext.c
-@@ -76,7 +76,7 @@
+@@ -76,10 +76,10 @@
  /* Maximum version numbers for each supported extension */
  #define PVR_DRI_TEX_BUFFER_VERSION      2
  #define PVR_DRI2_FLUSH_VERSION          4
@@ -22,7 +22,11 @@ index 6bf0638..613f545 100644
 +#define PVR_DRI_IMAGE_VERSION           15
  #define PVR_DRI2_ROBUSTNESS_VERSION     1
  #define PVR_DRI_PRIORITY_VERSION        1
- #define PVR_DRI2_FENCE_VERSION          1
+-#define PVR_DRI2_FENCE_VERSION          1
++#define PVR_DRI2_FENCE_VERSION          2
+ 
+ /* IMG extension */
+ #define PVR_DRI_QUERY_BUFFERS_VERSION 1
 @@ -1309,6 +1309,60 @@ __DRIimage *PVRDRIScreenGetDRIImage(void *hEGLImage)
           screen->loaderPrivate);
  }
@@ -95,6 +99,42 @@ index 6bf0638..613f545 100644
  #if defined(EGL_IMG_cl_image)
     .createImageFromBuffer = PVRDRICreateImageFromBuffer,
  #endif
+@@ -1353,6 +1411,12 @@ PVRDRICreateFenceEXT(__DRIcontext *psDRIContext)
+    PVRDRIContext *psPVRContext = dri_context(psDRIContext)->driverPrivate;
+    PVRDRIScreen *psPVRScreen = psPVRContext->psPVRScreen;
+ 
++   /* SGX defers rendering to a framebuffer object until something forces it (glFinish, glReadPixels, a swap); glFlush
++    * does not. A fence is how a client hands a frame to another process (WebKit does, with no swap), so kick every
++    * surface's rendering here, or the fence and the buffer's dma-buf write fence never signal. */
++   (void) PVRDRIEGLFlushBuffers(psPVRContext->eAPI, psPVRScreen->psImpl, psPVRContext->psImpl, NULL,
++                                true, false, false);
++
+    return PVRDRICreateFenceImpl(psPVRContext->eAPI,
+          psPVRScreen->psImpl,
+          psPVRContext->psImpl);
+@@ -1398,6 +1462,14 @@ PVRDRIServerWaitSyncEXT(__DRIcontext *psDRIContext, void *psDRIFence,
+       mesa_loge("%s: Server wait sync failed", __func__);
+ }
+ 
++/* EGL binds the fence extension (EGL_KHR_fence_sync) only from version 2; SGX has no native fence fds. */
++static unsigned
++PVRDRIGetFenceCapabilitiesEXT(__DRIscreen *psDRIScreen)
++{
++   (void) psDRIScreen;
++   return 0;
++}
++
+ static __DRI2fenceExtension pvrDRIFenceExtension = {
+    .base = {
+       .name = __DRI2_FENCE,
+@@ -1409,6 +1481,7 @@ static __DRI2fenceExtension pvrDRIFenceExtension = {
+    .destroy_fence = PVRDRIDestroyFenceEXT,
+    .client_wait_sync = PVRDRIClientWaitSyncEXT,
+    .server_wait_sync = PVRDRIServerWaitSyncEXT,
++   .get_capabilities = PVRDRIGetFenceCapabilitiesEXT,
+ };
+ #endif /* defined(__DRI2_FENCE) */
+ 
 diff --git a/src/gallium/frontends/sgx/sgx_util.c b/src/gallium/frontends/sgx/sgx_util.c
 index 54879af..cf7ff6f 100644
 --- a/src/gallium/frontends/sgx/sgx_util.c
