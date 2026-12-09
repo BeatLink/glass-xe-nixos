@@ -58,6 +58,7 @@ Tested on one XE-C (board revision V1.5 PROTO, stock XE24). Other revisions may 
 | `scripts/repartition.py` | Optional: merge system + cache into userdata, or undo it ([docs/repartition.md](docs/repartition.md)) |
 | `scripts/try-boot.sh` | RAM-boot an image from stock Android and report how far it got |
 | `scripts/deploy.sh` | Copy the NixOS system to `/data/nixos` over adb or ssh |
+| `scripts/nix-cache.sh` | Publish builds to, and prune, the armv7l binary cache (run in stages by `.github/workflows/cache.yml`) |
 
 ### Using the hardware layer in your own NixOS
 
@@ -95,6 +96,12 @@ system partition live; default `/var/lib/glass-firmware`, which the standalone s
 `glass.initramfs` (the stage 1 built into the kernel; default the standalone one). The stock bootloader
 cannot load a separate ramdisk, so a system with its own stage 1 sets `glass.initramfs`.
 
+To use the binary cache (see [Install](#install)), build on this flake's nixpkgs: use
+`glass.inputs.nixpkgs.lib.nixosSystem`, and don't make the `glass` input follow your own nixpkgs, since a
+different revision changes every package. Keep the default build platform (`x86_64-linux`, cross-compiling),
+and add the substituters and key from `nixConfig` in `flake.nix` to your Nix settings. Only what your system
+adds or changes is then built.
+
 `glass.batteryLog.enable` (on in the standalone image) logs the battery while awake, once a minute, and the
 gauge's charge before and after every suspend, with its length and wake IRQ. `glass-battery-log report` sums
 it up (average mA awake with the display on and off, and asleep, on battery only); the raw CSVs are in
@@ -126,8 +133,10 @@ the first frame, so no usable image comes out yet.
    (`ssh root@172.16.42.1`, about 45 s). Then make it permanent with `fastboot flash recovery result`.
 5. From Android, `adb reboot recovery` boots NixOS; from NixOS, `systemctl reboot` goes back to Android.
 
-Building takes hours the first time: there is no armv7l binary cache, so the kernel, Mesa and the rest of the
-system are built from source. On a host with little free memory, add `--cores 4 --max-jobs 1`.
+No public cache has armv7l packages, so CI builds the system and boot images and publishes them as a signed
+binary cache in this repo's `nix-cache-0` to `nix-cache-3` releases; `flake.nix` names them in `nixConfig`, and
+Nix asks whether to use them (or pass `--accept-flake-config`). Anything you change is built from source, which
+can take hours. On a host with little free memory, add `--cores 4 --max-jobs 1`.
 
 ## Firmware
 

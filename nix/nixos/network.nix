@@ -10,7 +10,7 @@
   networking.wireless = {
     enable = true;
     interfaces = [ "wlan0" ];
-    userControlled.enable = true;
+    userControlled = true;
     allowAuxiliaryImperativeNetworks = true;
     # brcmfmac cannot create the P2P device wpa_supplicant asks for.
     extraConfig = "p2p_disabled=1";

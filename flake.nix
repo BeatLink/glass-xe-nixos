@@ -1,7 +1,19 @@
 {
   description = "Mainline Linux and a stripped-down NixOS for Google Glass Explorer Edition (notle)";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+
+  # No public cache has armv7l packages, so CI publishes this flake's builds as signed release assets
+  # (.github/workflows/cache.yml, scripts/nix-cache.sh). A system built on the same nixpkgs revision substitutes them.
+  nixConfig = {
+    extra-substituters = [
+      "https://github.com/BeatLink/glass-xe-nixos/releases/download/nix-cache-0"
+      "https://github.com/BeatLink/glass-xe-nixos/releases/download/nix-cache-1"
+      "https://github.com/BeatLink/glass-xe-nixos/releases/download/nix-cache-2"
+      "https://github.com/BeatLink/glass-xe-nixos/releases/download/nix-cache-3"
+    ];
+    extra-trusted-public-keys = [ "glass-xe-nixos-1:2fyvVEsnigY3ED7X290k8NmeauXgddy/F/AK8yQqhRk=" ];
+  };
 
   outputs =
     { self, nixpkgs }:
@@ -39,6 +51,9 @@
       nixosModules.showcase = ./nix/nixos/showcase.nix;
 
       nixosConfigurations.glass = glass;
+
+      # The system's own armv7l package set, so CI can build its dependency tree in stages (.github/workflows/cache.yml).
+      legacyPackages.${system}.armv7l = glass.pkgs;
 
       packages.${system} = {
         inherit kernel initramfs;

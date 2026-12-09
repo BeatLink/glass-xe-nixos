@@ -1,0 +1,142 @@
+# Cross-builds the Glass's armv7l system and boot images and publishes everything no public cache has to the release
+# caches nix-cache-0..3 (scripts/nix-cache.sh). cache.nixos.org has no armv7l packages, so the whole dependency tree is
+# built here, split into stages whose jobs run side by side:
+#
+#   toolchain -> core (systemd, glib, python) -> network, media ----> system -> prune
+#             -> kernel (kernel, out-of-tree modules) ------------>
+#
+# Every job publishes what it built even when it fails or runs out of time, archives before the narinfos naming them,
+# so a stage never starts over: a run whose stage ran out of GitHub's 6 hours starts the next run itself, and a failed
+# run picks up where it stopped once fixed. Branches publish too, so a branch can be tried on a Glass before it lands;
+# prune (main only) deletes what main no longer uses.
+name: cache
+
+on:
+  workflow_dispatch:
+    inputs:
+      attempt:
+        description: How many runs in a row this is; runs continue on their own up to 6.
+        default: "1"
+  push:
+    paths: [flake.nix, flake.lock, nix/**, dts/**, scripts/nix-cache.sh, .github/workflows/cache*.yml]
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: cache-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  toolchain:
+    uses: ./.github/workflows/cache-stage.yml
+    secrets: inherit
+    with:
+      name: toolchain
+      targets: >-
+        legacyPackages.x86_64-linux.armv7l.stdenv.cc
+        legacyPackages.x86_64-linux.armv7l.pkgsStatic.stdenv.cc
+
+  core:
+    needs: toolchain
+    uses: ./.github/workflows/cache-stage.yml
+    secrets: inherit
+    with:
+      name: core
+      targets: >-
+        legacyPackages.x86_64-linux.armv7l.systemd
+        legacyPackages.x86_64-linux.armv7l.dbus
+        legacyPackages.x86_64-linux.armv7l.glib
+        legacyPackages.x86_64-linux.armv7l.python3
+        legacyPackages.x86_64-linux.armv7l.perl
+
+  kernel:
+    needs: toolchain
+    uses: ./.github/workflows/cache-stage.yml
+    secrets: inherit
+    with:
+      name: kernel
+      targets: >-
+        packages.x86_64-linux.kernel
+        packages.x86_64-linux.sgx-driver
+      max_jobs: "1"
+
+  libraries:
+    needs: core
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: network
+            targets: >-
+              legacyPackages.x86_64-linux.armv7l.wpa_supplicant
+              legacyPackages.x86_64-linux.armv7l.bluez
+              legacyPackages.x86_64-linux.armv7l.iproute2
+              legacyPackages.x86_64-linux.armv7l.iptables
+              legacyPackages.x86_64-linux.armv7l.openssh
+              legacyPackages.x86_64-linux.armv7l.bind
+              legacyPackages.x86_64-linux.armv7l.iw
+              legacyPackages.x86_64-linux.armv7l.cryptsetup
+              legacyPackages.x86_64-linux.armv7l.lvm2
+              legacyPackages.x86_64-linux.armv7l.gnupg
+          - name: media
+            targets: >-
+              packages.x86_64-linux.mesa-sgx
+              packages.x86_64-linux.sgx-ddk-um
+              packages.x86_64-linux.showcase
+              legacyPackages.x86_64-linux.armv7l.libdrm
+              legacyPackages.x86_64-linux.armv7l.cairo
+              legacyPackages.x86_64-linux.armv7l.fontconfig
+              legacyPackages.x86_64-linux.armv7l.alsa-utils
+    uses: ./.github/workflows/cache-stage.yml
+    secrets: inherit
+    with:
+      name: ${{ matrix.name }}
+      targets: ${{ matrix.targets }}
+
+  system:
+    needs: [kernel, libraries]
+    uses: ./.github/workflows/cache-stage.yml
+    secrets: inherit
+    with:
+      name: system
+      targets: >-
+        packages.x86_64-linux.system
+        packages.x86_64-linux.bootimg
+        packages.x86_64-linux.rescue-bootimg
+
+  # Old builds' files are deleted once this one is published, keeping each release under GitHub's 1000 files.
+  prune:
+    needs: system
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
+      - name: Delete files no current build uses
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: >-
+          scripts/nix-cache.sh prune .#packages.x86_64-linux.system .#packages.x86_64-linux.bootimg
+          .#packages.x86_64-linux.rescue-bootimg
+
+  # A stage that ran out of time leaves a timed-out-<stage> artifact; this starts the next run on the same branch,
+  # which substitutes everything published so far.
+  continue:
+    needs: [toolchain, core, kernel, libraries, system]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Start the next run if a stage ran out of time
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATTEMPT: ${{ inputs.attempt || '1' }}
+          REF: ${{ github.ref_name }}
+        run: |
+          timed_out=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '[.artifacts[].name | select(startswith("timed-out-"))] | join(" ")')
+          if [ -z "$timed_out" ]; then echo "No stage ran out of time."; exit 0; fi
+          echo "Ran out of time: $timed_out"
+          if [ "$ATTEMPT" -ge 6 ]; then echo "Run $ATTEMPT in a row; not starting another."; exit 1; fi
+          gh workflow run cache.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" -f attempt=$((ATTEMPT + 1))

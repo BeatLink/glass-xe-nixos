@@ -85,10 +85,11 @@
   hardware.enableRedistributableFirmware = false;
   services.timesyncd.enable = false; # no network beyond USB yet
   systemd.coredump.enable = false;
-  services.journald.extraConfig = ''
-    SystemMaxUse=32M
-    RuntimeMaxUse=8M
-  '';
+  services.journald.settings.Journal = {
+    SystemMaxUse = "32M";
+    RuntimeMaxUse = "8M";
+    Storage = "persistent"; # /var is on /data, so keep the journal across boots
+  };
 
   environment.systemPackages = with pkgs; [
     spi-tools # iCE40 FPGA registers via /dev/spidev0.0 (display bring-up)
@@ -121,9 +122,6 @@
 
   # Battery drain while awake and per suspend: `glass-battery-log report`.
   glass.batteryLog.enable = true;
-
-  # /var is on /data, so keep the journal across boots.
-  services.journald.storage = "persistent";
 
   # --- Network: USB link in usb-gadget.nix, Wi-Fi client in network.nix ---
   networking.hostName = "glass";
