@@ -47,9 +47,11 @@ stdenv.mkDerivation {
   ];
   buildFlags = [ "modules" ];
 
+  # No module signing: an empty certificate for nixpkgs' module aggregator, which expects one per external module.
   installPhase = ''
     for m in twl6030-pwrbutton ltr506 glasshub snd-soc-dmic; do
       install -Dm444 $m.ko $out/lib/modules/${kernel.modDirVersion}/extra/$m.ko
+      touch $out/lib/modules/${kernel.modDirVersion}/extra/$m.ko.cer
     done
   '';
 

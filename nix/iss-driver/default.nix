@@ -31,9 +31,11 @@ stdenv.mkDerivation {
   ];
   buildFlags = [ "modules" ];
 
+  # No module signing: an empty certificate for nixpkgs' module aggregator, which expects one per external module.
   installPhase = ''
     for m in omap4-iss ov5680; do
       install -Dm444 $m.ko $out/lib/modules/${kernel.modDirVersion}/extra/$m.ko
+      touch $out/lib/modules/${kernel.modDirVersion}/extra/$m.ko.cer
     done
   '';
 

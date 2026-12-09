@@ -54,11 +54,13 @@ stdenv.mkDerivation {
   ];
   buildFlags = [ "modules" ];
 
+  # No module signing: an empty certificate for nixpkgs' module aggregator, which expects one per external module.
   installPhase = ''
     runHook preInstall
     ko=$(find . -name 'pvrsrvkm_omap4_sgx540_120.ko')
     install -Dm444 "$ko" \
       $out/lib/modules/${kernel.modDirVersion}/extra/pvrsrvkm_omap4_sgx540_120.ko
+    touch $out/lib/modules/${kernel.modDirVersion}/extra/pvrsrvkm_omap4_sgx540_120.ko.cer
     runHook postInstall
   '';
 

@@ -31,9 +31,11 @@ stdenv.mkDerivation {
   ];
   buildFlags = [ "modules" ];
 
+  # No module signing: an empty certificate for nixpkgs' module aggregator, which expects one per external module.
   installPhase = ''
     install -Dm444 notle-display.ko \
       $out/lib/modules/${kernel.modDirVersion}/extra/notle-display.ko
+    touch $out/lib/modules/${kernel.modDirVersion}/extra/notle-display.ko.cer
   '';
 
   meta.license = lib.licenses.gpl2Only;
