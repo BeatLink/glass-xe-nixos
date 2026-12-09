@@ -38,22 +38,26 @@ wait_for() {
 	exit 1
 }
 
-# fb0 blank 4 is DPMS off: omapdrm stops scanout and the panel driver powers
-# down the LCoS and the LEDs. Unblank powers it back up; bl_power 0 then
-# relights the LEDs at the current brightness.
+# bl_power 1 turns the LEDs off. fb0 blank 4 is DPMS off: omapdrm stops
+# scanout and the panel driver powers down the LCoS as well. While a DRM
+# client (X-DE, kmscube) is master the kernel refuses the fbdev DPMS (EBUSY)
+# and the CRTC stays active, so the blank is LEDs only and the client needs
+# no modeset on wake. Unblank powers it back up; bl_power 0 then relights the
+# LEDs at the current brightness.
 fb=/sys/class/graphics/fb0
 blanked=/run/glass-display/blanked
 held=/run/glass-display/hold
 blank() {
 	mkdir -p "${blanked%/*}"
 	: > $blanked
-	echo 4 > $fb/blank
+	echo 1 > $bl/bl_power
+	echo 4 2>/dev/null > $fb/blank || true
 }
 unblank() {
 	mkdir -p "${activity%/*}"
 	: > $activity
 	rm -f $blanked
-	echo 0 > $fb/blank
+	echo 0 2>/dev/null > $fb/blank || true
 	echo 0 > $bl/bl_power
 }
 
