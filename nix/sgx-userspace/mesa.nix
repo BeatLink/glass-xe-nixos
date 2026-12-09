@@ -36,6 +36,15 @@ stdenv.mkDerivation {
   postPatch = ''
     substituteInPlace src/gallium/frontends/sgx/sgx_compat.c \
       --replace-fail '"libpvr_dri_support.so"' '"/run/opengl-driver/lib/libpvr_dri_support.so"'
+
+    # Newer glibc declares C11's once_flag and call_once in <stdlib.h>; use
+    # those, as upstream Mesa does since 25.x, instead of redefining them.
+    substituteInPlace src/c11/threads.h \
+      --replace-fail $'typedef pthread_once_t  once_flag;\n#  define ONCE_FLAG_INIT PTHREAD_ONCE_INIT' \
+                     $'#ifndef __once_flag_defined\ntypedef pthread_once_t  once_flag;\n#  define ONCE_FLAG_INIT PTHREAD_ONCE_INIT\n#endif'
+    substituteInPlace src/c11/impl/threads_posix.c \
+      --replace-fail $'void\ncall_once(once_flag *flag, void (*func)(void))\n{\n    pthread_once(flag, func);\n}' \
+                     $'#ifndef __once_flag_defined\nvoid\ncall_once(once_flag *flag, void (*func)(void))\n{\n    pthread_once(flag, func);\n}\n#endif'
   '';
 
   depsBuildBuild = [ buildPackages.stdenv.cc ];

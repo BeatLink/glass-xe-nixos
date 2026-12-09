@@ -88,7 +88,6 @@ jobs:
               legacyPackages.x86_64-linux.armv7l.libdrm
               legacyPackages.x86_64-linux.armv7l.cairo
               legacyPackages.x86_64-linux.armv7l.fontconfig
-              legacyPackages.x86_64-linux.armv7l.alsa-utils
     uses: ./.github/workflows/cache-stage.yml
     secrets: inherit
     with:
