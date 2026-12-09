@@ -37,6 +37,10 @@ jobs:
         with:
           extra_nix_config: |
             accept-flake-config = true
+            # A release download sometimes stalls; give up on it soon and build the path instead.
+            stalled-download-timeout = 60
+            download-attempts = 3
+            fallback = true
       # The full log is kept as an artifact; the job log shows what is left to build and, on failure, the errors.
       - name: Build
         id: build
