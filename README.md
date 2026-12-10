@@ -43,7 +43,7 @@ Tested on one XE-C (board revision V1.5 PROTO, stock XE24). Other revisions may 
 |---|---|
 | `dts/omap4-glass-notle.dts` | Device tree, written from the downstream `board-notle.c` |
 | `nix/kernel/` | Mainline 6.18 LTS: `omap2plus_defconfig` + `glass.config`, zImage with appended DTB, patches |
-| `nix/initramfs/` | Stage 1, built into the kernel: boots NixOS from `/data/nixos`, or a USB rescue shell |
+| `nix/initramfs/` | Stage 1, built into the kernel: kexecs a system's own kernel and NixOS initrd, boots NixOS from `/data/nixos`, or a USB rescue shell |
 | `nix/bootimg/` | Android boot image (v0) packer with the stock XE24 load addresses |
 | `nix/display-driver/` | `notle-display`: drm_panel + backlight for the iCE40 FPGA / LCoS display |
 | `nix/showcase/` | `glass-showcase`, the card-based hardware tour on the display (C, LVGL on the framebuffer) |
@@ -68,7 +68,7 @@ described below) is one system built from them:
 | Module | What |
 |---|---|
 | `nixosModules.default` (`nix/hardware/`) | Makes the Glass work under any NixOS system: the kernel with its device tree and patches, the out-of-tree drivers, the BCM4330 firmware links, the display, GPU, audio and power services |
-| `nixosModules.base` (`nix/base/`) | How NixOS boots and lives on the Glass with the stock bootloader: the busybox stage 1 in `boot.img` assembles a tmpfs root from `/data/nixos`, and `switch-to-configuration` points it at the new system. Sets nothing else (users, ssh, network, locale are yours) |
+| `nixosModules.base` (`nix/base/`) | How NixOS boots and lives on the Glass with the stock bootloader: the busybox stage 1 in `boot.img` assembles a tmpfs root from `/data/nixos`, and `switch-to-configuration` points it at the new system. With `glass.boot.loader = "kexec"`, stage 1 kexecs the system's own kernel and NixOS initrd instead (loader entries on a partition named `nixos-boot`, or in `/data/nixos/boot`), so the root can be anything that initrd opens, such as LUKS + btrfs. Sets nothing else (users, ssh, network, locale are yours) |
 | `nixosModules.usbGadget` | USB networking (the Glass at 172.16.42.1, the host gets 172.16.42.2) and a serial console |
 | `nixosModules.wifiClient` | wpa_supplicant with networkd DHCP and Bluetooth, networks added by hand |
 | `nixosModules.showcase` | The `glass-showcase` app on the display |
@@ -95,6 +95,13 @@ Two options connect it to the system around it: `glass.firmwareDir` (where the B
 system partition live; default `/var/lib/glass-firmware`, which the standalone stage 1 fills) and
 `glass.initramfs` (the stage 1 built into the kernel; default the standalone one). The stock bootloader
 cannot load a separate ramdisk, so a system with its own stage 1 sets `glass.initramfs`.
+
+`glass.boot.loader` picks how stage 1 starts the system: `"stage1"` (default) switches root into it with
+no NixOS initrd, on the `/data/nixos` layout (`glass.boot.dataRoot`); `"kexec"` copies the system's kernel,
+DTB, initrd and command line into a loader entry under `glass.boot.kexec.directory` (default `/boot`) on
+every `switch-to-configuration boot`/`switch`, and stage 1 kexecs it. The kernel then changes with the system
+without reflashing `boot.img`. `loader/previous` keeps the entry before it; `glass.entry=previous` on the
+command line (`fastboot boot -c` / `fastboot -c ... boot`) boots that one.
 
 To use the binary cache (see [Install](#install)), build on this flake's nixpkgs: use
 `glass.inputs.nixpkgs.lib.nixosSystem`, and don't make the `glass` input follow your own nixpkgs, since a

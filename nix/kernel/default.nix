@@ -99,6 +99,9 @@ let
                  DRM_OMAP DRM_PANEL_SIMPLE SPI_SPIDEV PREEMPT WLAN BRCMFMAC_SDIO BT_HCIUART_BCM; do
         grep -q "^CONFIG_$opt=y" .config || { echo "missing CONFIG_$opt=y"; missing=1; }
       done
+      for opt in KEXEC BLK_DEV_DM DM_CRYPT BTRFS_FS CRYPTO_XTS CRYPTO_ADIANTUM CRYPTO_USER_API_SKCIPHER; do
+        grep -qE "^CONFIG_$opt=(y|m)" .config || { echo "missing CONFIG_$opt"; missing=1; }
+      done
       for opt in ARCH_OMAP3 SOC_OMAP5 SOC_AM33XX; do
         grep -q "^CONFIG_$opt=y" .config && { echo "unexpected CONFIG_$opt=y"; missing=1; }
       done

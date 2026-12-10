@@ -1,6 +1,14 @@
-#!/bin/sh
-# Stage 1 for Glass: boots the NixOS system installed under /data/nixos on
-# Android's userdata partition, or falls back to a USB rescue shell.
+#!/glass/bin/sh
+# Stage 1 for Glass: kexecs the kernel and initrd of a system installed with
+# glass.boot.loader = "kexec", boots the NixOS system installed under
+# /data/nixos on Android's userdata partition, or falls back to a USB rescue
+# shell.
+#
+# Kexec loader: a system installed with glass.boot.loader = "kexec" keeps
+# loader entries (zImage, dtb, initrd, cmdline) under loader/ on the partition
+# named nixos-boot, or under /data/nixos/boot on userdata. loader/default
+# links to the entry to boot, loader/previous to the one before it
+# (glass.entry=previous on the command line boots that one).
 #
 # Root layout handed to NixOS:
 #   /      tmpfs
@@ -16,7 +24,7 @@
 # Every step is logged to /dev/kmsg, so it lands in ramoops and shows up as
 # /proc/last_kmsg after rebooting into stock Android.
 
-export PATH=/bin
+export PATH=/glass/bin
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev 2>/dev/null
@@ -71,8 +79,8 @@ rescue() {
 		ip addr add 172.16.42.1/24 dev usb0
 		ip link set usb0 up
 		mkdir -p /var/lib/misc && touch /var/lib/misc/udhcpd.leases
-		udhcpd /etc/udhcpd.conf
-		telnetd -l /bin/sh
+		udhcpd /glass/etc/udhcpd.conf
+		telnetd -l /glass/bin/sh
 		log "rescue: usb0 172.16.42.1 up, telnetd running"
 		# Only a working USB link keeps the watchdog (omap_wdt.early_enable) fed;
 		# otherwise it warm-resets the Glass after 60 s and the log can be read
@@ -101,7 +109,32 @@ for off in 0 4 8 12; do devmem $((reason_addr + off)) 32 0; done
 
 cmdline_flag glass.rescue && rescue "requested on the kernel command line"
 
-# --- userdata ---
+# --- kexec loader ---
+# Loads loader/<entry> below $1; kexec -e then boots it.
+kexec_load() {
+	entry=$(cmdline_value glass.entry) || entry=default
+	dir="$1/loader/$entry"
+	[ -e "$dir" ] || return 1
+	for f in zImage dtb initrd cmdline; do
+		[ -s "$dir/$f" ] || { log "kexec: $dir/$f missing"; return 1; }
+	done
+	# The bootloader's serial number and MAC addresses go on to the next kernel.
+	extra=""
+	for word in $(cat /proc/cmdline); do
+		case "$word" in androidboot.*) extra="$extra $word" ;; esac
+	done
+	log "kexec: loading $entry ($(readlink "$dir"))"
+	kexec -l "$dir/zImage" --dtb="$dir/dtb" --initrd="$dir/initrd" \
+		--command-line="$(cat "$dir/cmdline")$extra" || { log "kexec: load failed"; return 1; }
+}
+
+kexec_boot() {
+	log "kexec: booting"
+	umount /proc /sys 2>/dev/null
+	sync
+	exec kexec -e
+}
+
 data_dev=/dev/mmcblk0p10
 for i in $(seq 1 50); do
 	[ -b $data_dev ] && break
@@ -109,9 +142,28 @@ for i in $(seq 1 50); do
 done
 [ -b $data_dev ] || rescue "$data_dev did not appear"
 
+boot_dev=""
+for uevent in /sys/class/block/mmcblk0p*/uevent; do
+	grep -qx PARTNAME=nixos-boot "$uevent" && boot_dev=/dev/$(basename "$(dirname "$uevent")")
+done
+if [ -n "$boot_dev" ]; then
+	mkdir -p /boot
+	mount -t ext4 -o ro $boot_dev /boot || rescue "cannot mount $boot_dev"
+	kexec_load /boot || rescue "nothing to kexec on $boot_dev"
+	umount /boot
+	kexec_boot
+	rescue "kexec failed"
+fi
+
+# --- userdata ---
 mkdir -p /data
 mount -t ext4 -o noatime $data_dev /data || rescue "cannot mount $data_dev"
 log "mounted $data_dev on /data"
+if kexec_load /data/nixos/boot; then
+	umount /data
+	kexec_boot
+	rescue "kexec failed"
+fi
 
 # --- system ---
 system=$(cmdline_value nixos.system) || system=$(readlink /data/nixos/system)
