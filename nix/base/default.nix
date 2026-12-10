@@ -60,6 +60,10 @@ let
       ln -sfn "$old" "$dir/loader/.previous"
       mv -T "$dir/loader/.previous" "$dir/loader/previous"
     fi
+    if ! [ -s "$dir/loader/random-seed" ]; then
+      head -c 512 /dev/urandom > "$dir/loader/.random-seed"
+      mv "$dir/loader/.random-seed" "$dir/loader/random-seed"
+    fi
     ln -sfn "$new" "$dir/loader/.default"
     mv -T "$dir/loader/.default" "$dir/loader/default"
     sync
@@ -72,6 +76,8 @@ let
   '';
 in
 {
+  imports = [ ./initrd-wifi.nix ];
+
   options.glass.boot = {
     loader = lib.mkOption {
       type = lib.types.enum [
@@ -148,6 +154,75 @@ in
         enable = true;
         installHook = installKexecEntry;
       };
+      # The install hook appends them to each entry's copy of the initrd.
+      boot.loader.supportsInitrdSecrets = true;
+      # The HS OMAP4430's RNG belongs to the secure world, so without a seed
+      # the kernel's CRNG takes ~50 s to initialise, and anything in the initrd
+      # that needs randomness (wpa_supplicant, clevis) waits for it. Credit
+      # loader/random-seed, found through glass.loader=<partition>:<dir>
+      # from stage 1; the system replaces it on every boot.
+      boot.initrd.systemd = {
+        storePaths = [
+          "${config.boot.initrd.systemd.package}/lib/systemd/systemd-random-seed"
+          "${pkgs.coreutils}/bin/sleep"
+          "${pkgs.coreutils}/bin/mkdir"
+          "${pkgs.coreutils}/bin/cp"
+        ];
+        services.glass-random-seed = {
+          description = "Credit the kexec loader's random seed";
+          wantedBy = [ "sysinit.target" ];
+          before = [
+            "sysinit.target"
+            "cryptsetup-pre.target"
+            "network-pre.target"
+          ];
+          unitConfig.DefaultDependencies = false;
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+          };
+          # The initrd has no sed or seq: bash builtins and explicit paths.
+          script = ''
+            arg=""
+            read -r -a words < /proc/cmdline
+            for w in "''${words[@]}"; do
+              case "$w" in glass.loader=*) arg=''${w#glass.loader=} ;; esac
+            done
+            [ -n "$arg" ] || exit 0
+            dev=''${arg%%:*}
+            dir=''${arg#*:}
+            for ((i = 0; i < 50; i++)); do
+              [ -b "$dev" ] && break
+              ${pkgs.coreutils}/bin/sleep 0.2
+            done
+            ${pkgs.coreutils}/bin/mkdir -p /run/glass-loader /var/lib/systemd
+            mount -t ext4 -o ro "$dev" /run/glass-loader || exit 0
+            if [ -s "/run/glass-loader$dir/loader/random-seed" ]; then
+              ${pkgs.coreutils}/bin/cp "/run/glass-loader$dir/loader/random-seed" /var/lib/systemd/random-seed
+              SYSTEMD_RANDOM_SEED_CREDIT=force ${config.boot.initrd.systemd.package}/lib/systemd/systemd-random-seed load
+            fi
+            umount /run/glass-loader
+          '';
+        };
+      };
+
+      # A seed is only credited once: replace it as soon as the system's own
+      # RNG is seeded.
+      systemd.services.glass-loader-random-seed = {
+        description = "Replace the kexec loader's random seed";
+        wantedBy = [ "multi-user.target" ];
+        after = [ "systemd-random-seed.service" ];
+        unitConfig.RequiresMountsFor = cfg.kexec.directory;
+        serviceConfig.Type = "oneshot";
+        script = ''
+          dir=${lib.escapeShellArg cfg.kexec.directory}/loader
+          [ -d "$dir" ] || exit 0
+          ${pkgs.coreutils}/bin/head -c 512 /dev/urandom > "$dir/.random-seed"
+          ${pkgs.coreutils}/bin/sync "$dir/.random-seed"
+          ${pkgs.coreutils}/bin/mv "$dir/.random-seed" "$dir/random-seed"
+        '';
+      };
+
       # The defaults name PC storage and input drivers this kernel lacks.
       boot.initrd.includeDefaultModules = false;
       # systemd's initrd asks for efivarfs, which needs an EFI this machine

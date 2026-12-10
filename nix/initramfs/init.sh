@@ -110,7 +110,9 @@ for off in 0 4 8 12; do devmem $((reason_addr + off)) 32 0; done
 cmdline_flag glass.rescue && rescue "requested on the kernel command line"
 
 # --- kexec loader ---
-# Loads loader/<entry> below $1; kexec -e then boots it.
+# Loads loader/<entry> below $1 (partition $2, directory $3 on it); kexec -e
+# then boots it. glass.loader= tells the initrd where the loader lives, so it
+# can credit loader/random-seed to the kernel's RNG.
 kexec_load() {
 	entry=$(cmdline_value glass.entry) || entry=default
 	dir="$1/loader/$entry"
@@ -123,6 +125,7 @@ kexec_load() {
 	for word in $(cat /proc/cmdline); do
 		case "$word" in androidboot.*) extra="$extra $word" ;; esac
 	done
+	extra="$extra glass.loader=$2:$3"
 	log "kexec: loading $entry ($(readlink "$dir"))"
 	kexec -l "$dir/zImage" --dtb="$dir/dtb" --initrd="$dir/initrd" \
 		--command-line="$(cat "$dir/cmdline")$extra" || { log "kexec: load failed"; return 1; }
@@ -149,7 +152,7 @@ done
 if [ -n "$boot_dev" ]; then
 	mkdir -p /boot
 	mount -t ext4 -o ro $boot_dev /boot || rescue "cannot mount $boot_dev"
-	kexec_load /boot || rescue "nothing to kexec on $boot_dev"
+	kexec_load /boot $boot_dev / || rescue "nothing to kexec on $boot_dev"
 	umount /boot
 	kexec_boot
 	rescue "kexec failed"
@@ -159,7 +162,7 @@ fi
 mkdir -p /data
 mount -t ext4 -o noatime $data_dev /data || rescue "cannot mount $data_dev"
 log "mounted $data_dev on /data"
-if kexec_load /data/nixos/boot; then
+if kexec_load /data/nixos/boot $data_dev /nixos/boot; then
 	umount /data
 	kexec_boot
 	rescue "kexec failed"

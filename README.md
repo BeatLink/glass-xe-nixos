@@ -103,6 +103,13 @@ every `switch-to-configuration boot`/`switch`, and stage 1 kexecs it. The kernel
 without reflashing `boot.img`. `loader/previous` keeps the entry before it; `glass.entry=previous` on the
 command line (`fastboot boot -c` / `fastboot -c ... boot`) boots that one.
 
+With the kexec loader, `glass.initrd.wifi` brings Wi-Fi up in the NixOS initrd (for a tang server or an initrd
+sshd before the root is open): brcmfmac with the Glass's firmware and the wpa_supplicant configuration in
+`glass.initrd.wifi.configFile`, both carried as initrd secrets, so they sit unencrypted on the boot partition.
+The loader keeps a random seed next to its entries (`loader/random-seed`), credited in the initrd and replaced
+on every boot: without it the kernel's RNG takes about 50 s to start, since the Glass's hardware RNG belongs to
+the secure world.
+
 To use the binary cache (see [Install](#install)), build on this flake's nixpkgs: use
 `glass.inputs.nixpkgs.lib.nixosSystem`, and don't make the `glass` input follow your own nixpkgs, since a
 different revision changes every package. Keep the default build platform (`x86_64-linux`, cross-compiling),
