@@ -121,7 +121,7 @@ in
 
         network = {
           enable = true;
-          wait-online.timeout = 30;
+          wait-online.timeout = lib.mkDefault 30;
           networks."20-${interface}" = {
             matchConfig.Name = interface;
             networkConfig.DHCP = "yes";
