@@ -147,7 +147,9 @@ done
 
 boot_dev=""
 for uevent in /sys/class/block/mmcblk0p*/uevent; do
-	grep -qx PARTNAME=nixos-boot "$uevent" && boot_dev=/dev/$(basename "$(dirname "$uevent")")
+	# No basename or dirname in the applet list: cut the path with the shell.
+	part=${uevent%/uevent}
+	grep -qx PARTNAME=nixos-boot "$uevent" && boot_dev=/dev/${part##*/}
 done
 if [ -n "$boot_dev" ]; then
 	mkdir -p /boot
