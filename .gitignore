@@ -7,8 +7,13 @@ result-*
 /hw-info/
 /firmware/
 /src/
+/test-images/
 
 # keys/: only public keys and the README are tracked
 /keys/*
 !/keys/*.pub
 !/keys/README.md
+
+# Claude Code per-user state
+.claude/worktrees/
+.claude/settings.local.json
