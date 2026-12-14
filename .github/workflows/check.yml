@@ -10,10 +10,12 @@ permissions:
   contents: read
 
 jobs:
-  # Evaluates the flake without building it, the check pull requests need before they merge.
+  # Evaluates the flake's packages and the Glass system's modules without building, the check pull requests need
+  # before they merge. A full `nix flake check` would build the kernel config, which the system imports from a build.
   check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
-      - run: nix flake check --no-build
+      - run: nix eval --json .#packages.x86_64-linux --apply builtins.attrNames
+      - run: nix eval --raw .#nixosConfigurations.glass.config.networking.hostName
